@@ -41,11 +41,11 @@ jobs:
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Copy friendly named APK
-        run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/MomentBox-v1.0.2.apk
+        run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/MomentBox-v1.0.3.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: MomentBox-release-apk
-          path: app/build/outputs/apk/release/MomentBox-v1.0.2.apk
+          path: app/build/outputs/apk/release/MomentBox-v1.0.3.apk
           retention-days: 30

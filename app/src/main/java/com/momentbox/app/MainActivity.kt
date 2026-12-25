@@ -169,24 +169,39 @@ private fun MomentBoxRoot(initialTab: Int) {
     val app = context.applicationContext as MomentBoxApp
     val prefs = remember { WidgetPreferences(context) }
 
-    val savedConfig by prefs.configFlow.collectAsState(initial = WidgetConfig())
-    val mediaState by prefs.mediaFlow.collectAsState(initial = MediaPlaybackState())
+    // Wait for real DataStore emission (null until loaded) so Studio never mounts with empty fake defaults!
+    val loadedConfig by prefs.configFlow.collectAsState(initial = null)
+    val mediaFlowState by prefs.mediaFlow.collectAsState(initial = MediaPlaybackState())
+    var liveMediaOverride by remember { mutableStateOf<MediaPlaybackState?>(null) }
+    val mediaState = liveMediaOverride ?: mediaFlowState
     val reminders by app.database.reminderDao().observeAll().collectAsState(initial = emptyList())
 
-    // Seamless one-time migration of legacy v1.0.1 photo into multi-photo list
-    LaunchedEffect(savedConfig.photoFiles) {
-        if (savedConfig.photoFiles.isEmpty()) {
-            val migrated = withContext(Dispatchers.IO) {
-                PhotoProcessor.resolvePhotoFiles(context, savedConfig)
-            }
-            if (migrated.isNotEmpty()) {
-                prefs.saveConfig(savedConfig.copy(photoFiles = migrated, hasCustomPhoto = true))
-                MomentBoxWidgetProvider.triggerUpdate(context)
-            }
+    // Refresh live Spotify session and recover any on-disk photos once real config has loaded
+    LaunchedEffect(loadedConfig != null) {
+        val cfg = loadedConfig ?: return@LaunchedEffect
+        val recovered = withContext(Dispatchers.IO) {
+            PhotoProcessor.resolvePhotoFiles(context, cfg)
         }
+        if (recovered.isNotEmpty() && recovered != cfg.photoFiles) {
+            prefs.saveConfig(cfg.copy(photoFiles = recovered, hasCustomPhoto = true))
+        }
+        val live = withContext(Dispatchers.IO) {
+            MediaNotificationListener.readLiveMediaState(context)
+        }
+        if (live != null) {
+            liveMediaOverride = live
+            prefs.saveMediaState(live)
+        }
+        MomentBoxWidgetProvider.requestDirectUpdate(context)
     }
 
-    MomentBoxTheme(palette = savedConfig.palette) {
+    LaunchedEffect(mediaFlowState) {
+        liveMediaOverride = null
+    }
+
+    val activePalette = loadedConfig?.palette ?: EditorialPalette.NAVY
+
+    MomentBoxTheme(palette = activePalette) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
@@ -213,15 +228,18 @@ private fun MomentBoxRoot(initialTab: Int) {
             }
         ) { padding ->
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                when (selectedTab) {
-                    0 -> WidgetStudioScreen(
-                        savedConfig = savedConfig,
-                        reminders = reminders,
-                        mediaState = mediaState,
-                        onSave = { config ->
-                            prefs.saveConfig(config)
-                            MomentBoxWidgetProvider.triggerUpdate(context)
-                        },
+                val readyConfig = loadedConfig
+                if (readyConfig != null) {
+                    when (selectedTab) {
+                        0 -> WidgetStudioScreen(
+                            savedConfig = readyConfig,
+                            prefs = prefs,
+                            reminders = reminders,
+                            mediaState = mediaState,
+                            onSave = { config ->
+                                prefs.saveConfig(config)
+                                MomentBoxWidgetProvider.requestDirectUpdate(context)
+                            },
                         onToggleTaskFromPreview = { item ->
                             val updated = item.copy(isDone = !item.isDone)
                             app.database.reminderDao().update(updated)
@@ -277,10 +295,11 @@ private fun MomentBoxRoot(initialTab: Int) {
                         onDelete = { item ->
                             ReminderScheduler.cancel(context, item.id)
                             app.database.reminderDao().delete(item)
-                            MomentBoxWidgetProvider.triggerUpdate(context)
+                            MomentBoxWidgetProvider.requestDirectUpdate(context)
                         }
                     )
-                    2 -> SpotifyHyperOsScreen(mediaState = mediaState, palette = savedConfig.palette)
+                    2 -> SpotifyHyperOsScreen(mediaState = mediaState, palette = readyConfig.palette)
+                }
                 }
             }
         }
@@ -290,6 +309,7 @@ private fun MomentBoxRoot(initialTab: Int) {
 @Composable
 private fun WidgetStudioScreen(
     savedConfig: WidgetConfig,
+    prefs: WidgetPreferences,
     reminders: List<ReminderEntity>,
     mediaState: MediaPlaybackState,
     onSave: suspend (WidgetConfig) -> Unit,
@@ -298,11 +318,41 @@ private fun WidgetStudioScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var draft by remember(savedConfig) { mutableStateOf(savedConfig) }
+    var draft by remember { mutableStateOf(savedConfig) }
     var previewDrawerOpen by remember { mutableStateOf(false) }
     var photoVersion by remember { mutableIntStateOf(0) }
 
-    // Live synced lyrics & smooth 120ms ticker inside Studio preview
+    // Sync external widget changes (e.g. photo arrow tap or disk recovery) without resetting user's draft MutableState
+    LaunchedEffect(savedConfig.photoFiles, savedConfig.activePhotoIndex, savedConfig.drawerOpen) {
+        var updated = draft
+        if (savedConfig.photoFiles.isNotEmpty() && savedConfig.photoFiles != updated.photoFiles) {
+            updated = updated.copy(
+                photoFiles = savedConfig.photoFiles,
+                hasCustomPhoto = true,
+                activePhotoIndex = savedConfig.activePhotoIndex.coerceIn(0, savedConfig.photoFiles.lastIndex)
+            )
+        } else if (updated.photoFiles.isNotEmpty() && savedConfig.activePhotoIndex != updated.activePhotoIndex) {
+            updated = updated.copy(
+                activePhotoIndex = savedConfig.activePhotoIndex.coerceIn(0, updated.photoFiles.lastIndex)
+            )
+        }
+        if (savedConfig.drawerOpen != updated.drawerOpen) {
+            updated = updated.copy(drawerOpen = savedConfig.drawerOpen)
+        }
+        if (updated != draft) {
+            draft = updated
+        }
+    }
+
+    // Automatic debounced save so changes never vanish even if user presses Home without tapping Save
+    LaunchedEffect(draft) {
+        if (draft != savedConfig) {
+            delay(280L)
+            onSave(draft)
+        }
+    }
+
+    // Live synced lyrics & smooth 140ms ticker inside Studio preview
     var activeLyrics by remember { mutableStateOf<TrackLyrics?>(null) }
     var liveTickMs by remember { mutableLongStateOf(0L) }
 
@@ -333,7 +383,7 @@ private fun WidgetStudioScreen(
         draft.palette,
         photoVersion
     ) {
-        PhotoProcessor.renderEditorialPhoto(context, draft, width = 640, height = 336)
+        PhotoProcessor.renderEditorialPhoto(context, draft, width = 520, height = 274, useCache = false)
     }
 
     val multiPhotoPicker = rememberLauncherForActivityResult(
@@ -341,13 +391,19 @@ private fun WidgetStudioScreen(
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
             scope.launch {
-                val updatedList = withContext(Dispatchers.IO) {
-                    PhotoProcessor.addPhotos(context, uris, draft.photoFiles)
+                val (beforeSize, updatedList) = withContext(Dispatchers.IO) {
+                    val diskCfg = prefs.getConfig()
+                    val baseFiles = if (draft.photoFiles.isNotEmpty()) draft.photoFiles else diskCfg.photoFiles
+                    baseFiles.size to PhotoProcessor.addPhotos(context, uris, baseFiles)
+                }
+                if (updatedList.isEmpty() || (updatedList.size == beforeSize && beforeSize < PhotoProcessor.MAX_PHOTOS)) {
+                    Toast.makeText(context, "Gagal menyimpan foto dari galeri", Toast.LENGTH_SHORT).show()
+                    return@launch
                 }
                 val newIdx = (updatedList.size - 1).coerceAtLeast(0)
                 val nextConfig = draft.copy(
                     photoFiles = updatedList,
-                    hasCustomPhoto = updatedList.isNotEmpty(),
+                    hasCustomPhoto = true,
                     activePhotoIndex = newIdx
                 )
                 draft = nextConfig
@@ -355,7 +411,7 @@ private fun WidgetStudioScreen(
                 onSave(nextConfig)
                 Toast.makeText(
                     context,
-                    "${updatedList.size} foto siap di-slide di widget",
+                    "Foto tersimpan (${updatedList.size}/${PhotoProcessor.MAX_PHOTOS})",
                     Toast.LENGTH_SHORT
                 ).show()
             }
