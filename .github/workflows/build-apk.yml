@@ -19,17 +19,33 @@ jobs:
           java-version: "21"
           distribution: "temurin"
 
+      - name: Decode Persistent Release Keystore (if configured)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/momentbox-release.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/momentbox-release.jks" >> "$GITHUB_ENV"
+          fi
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
 
       - name: Build Signed Release APK (v1+v2+v3)
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle :app:assembleRelease --no-daemon
+
+      - name: Copy friendly named APK
+        run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/MomentBox-v1.0.2.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: MomentBox-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          path: app/build/outputs/apk/release/MomentBox-v1.0.2.apk
           retention-days: 30

@@ -19,6 +19,12 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders WHERE isDone = 0 ORDER BY triggerAtMillis ASC")
     suspend fun getAllPending(): List<ReminderEntity>
 
+    @Query("SELECT * FROM reminders ORDER BY isDone ASC, triggerAtMillis ASC LIMIT :limit")
+    suspend fun getDrawerTasks(limit: Int = 3): List<ReminderEntity>
+
+    @Query("SELECT COUNT(*) FROM reminders WHERE isDone = 0")
+    suspend fun countPending(): Int
+
     @Query("SELECT * FROM reminders WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): ReminderEntity?
 

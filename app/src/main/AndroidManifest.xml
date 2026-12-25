@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Notifications & exact reminder alarms (100% offline, NO INTERNET permission!) -->
+    <!-- Internet is used ONLY to fetch & cache synced lyrics from LRCLIB (graceful offline fallback) -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -31,15 +32,20 @@
             </intent-filter>
         </activity>
 
-        <!-- Home Screen Widget (4x2 default, resizable to 4x3) -->
+        <!-- Home Screen Widget (Polaroid Editorial 4x3 default, resizable 4x2..4x4) -->
         <receiver
             android:name=".widget.MomentBoxWidgetProvider"
             android:exported="true"
             android:label="@string/widget_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.momentbox.app.ACTION_PREV_TRACK" />
                 <action android:name="com.momentbox.app.ACTION_TOGGLE_PLAY" />
                 <action android:name="com.momentbox.app.ACTION_NEXT_TRACK" />
+                <action android:name="com.momentbox.app.ACTION_PREV_PHOTO" />
+                <action android:name="com.momentbox.app.ACTION_NEXT_PHOTO" />
+                <action android:name="com.momentbox.app.ACTION_TOGGLE_DRAWER" />
+                <action android:name="com.momentbox.app.ACTION_TOGGLE_TASK" />
                 <action android:name="com.momentbox.app.ACTION_COMPLETE_REMINDER" />
                 <action android:name="com.momentbox.app.ACTION_OPEN_SPOTIFY" />
                 <action android:name="com.momentbox.app.ACTION_REFRESH_WIDGET" />

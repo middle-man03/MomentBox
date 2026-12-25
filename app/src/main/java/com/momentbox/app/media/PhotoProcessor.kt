@@ -7,28 +7,73 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.net.Uri
+import com.momentbox.app.data.EditorialPalette
 import com.momentbox.app.data.WidgetConfig
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Handles offline image copying, downscaling, real zoom/pan crop, and scrim rendering
- * so the home screen widget bitmap always stays well below Android's ~1MB Binder limit.
+ * Offline multi-photo storage, migration from v1.0.1 single photo, downscaling,
+ * real zoom/pan crop, rounded editorial photo rendering, and slide indicators.
+ * Keeps widget bitmap well below Android's ~1MB Binder limit (~640x336 = 860KB).
  */
 object PhotoProcessor {
-    private const val SOURCE_FILE = "widget_source_photo.jpg"
+    const val LEGACY_SOURCE_FILE = "widget_source_photo.jpg"
     private const val ART_FILE = "widget_album_art.jpg"
     private const val MAX_SOURCE_DIM = 1080
-    private const val WIDGET_BITMAP_W = 720
-    private const val WIDGET_BITMAP_H = 380
+    const val MAX_PHOTOS = 8
+    const val WIDGET_PHOTO_W = 640
+    const val WIDGET_PHOTO_H = 336
 
-    fun saveSourcePhoto(context: Context, uri: Uri): Boolean {
+    fun resolvePhotoFiles(context: Context, config: WidgetConfig): List<String> {
+        val valid = config.photoFiles.filter { File(context.filesDir, it).exists() }
+        if (valid.isNotEmpty()) return valid
+        val legacy = File(context.filesDir, LEGACY_SOURCE_FILE)
+        return if (legacy.exists()) listOf(LEGACY_SOURCE_FILE) else emptyList()
+    }
+
+    fun addPhotos(
+        context: Context,
+        uris: List<Uri>,
+        existingFiles: List<String>
+    ): List<String> {
+        val current = existingFiles.filter { File(context.filesDir, it).exists() }.toMutableList()
+        if (current.isEmpty()) {
+            val legacy = File(context.filesDir, LEGACY_SOURCE_FILE)
+            if (legacy.exists()) current.add(LEGACY_SOURCE_FILE)
+        }
+        val stamp = System.currentTimeMillis()
+        for ((idx, uri) in uris.withIndex()) {
+            if (current.size >= MAX_PHOTOS) break
+            val targetName = "widget_photo_${stamp}_$idx.jpg"
+            if (saveUriToFile(context, uri, targetName)) {
+                current.add(targetName)
+            }
+        }
+        return current
+    }
+
+    fun replaceSinglePhoto(context: Context, uri: Uri): String? {
+        val targetName = "widget_photo_${System.currentTimeMillis()}_0.jpg"
+        return if (saveUriToFile(context, uri, targetName)) targetName else null
+    }
+
+    fun deletePhotoFile(context: Context, fileName: String) {
+        if (fileName.isBlank()) return
+        val f = File(context.filesDir, fileName)
+        if (f.exists()) f.delete()
+    }
+
+    private fun saveUriToFile(context: Context, uri: Uri, fileName: String): Boolean {
         return try {
             val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: return false
@@ -44,7 +89,7 @@ object PhotoProcessor {
             val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts)
                 ?: return false
 
-            val outFile = File(context.filesDir, SOURCE_FILE)
+            val outFile = File(context.filesDir, fileName)
             FileOutputStream(outFile).use { fos ->
                 decoded.compress(Bitmap.CompressFormat.JPEG, 86, fos)
             }
@@ -52,6 +97,22 @@ object PhotoProcessor {
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    fun loadThumbnail(context: Context, fileName: String, targetDim: Int = 180): Bitmap? {
+        val file = File(context.filesDir, fileName)
+        if (!file.exists()) return null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            var sample = 1
+            while (max(bounds.outWidth / sample, bounds.outHeight / sample) > targetDim * 2) {
+                sample *= 2
+            }
+            BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -68,65 +129,92 @@ object PhotoProcessor {
             }
             if (scaled !== bitmap) scaled.recycle()
         } catch (_: Exception) {
-            // Keep widget resilient even if album art fails to save
+            // Keep widget resilient if album art fails to save
         }
     }
 
-    fun loadAlbumArt(context: Context): Bitmap? {
-        val file = File(context.filesDir, ART_FILE)
-        if (!file.exists()) return null
-        return BitmapFactory.decodeFile(file.absolutePath)
-    }
-
-    fun loadSourcePreviewBitmap(context: Context): Bitmap? {
-        val file = File(context.filesDir, SOURCE_FILE)
-        if (!file.exists()) return null
-        return BitmapFactory.decodeFile(file.absolutePath)
-    }
-
-    fun renderWidgetBackground(
+    fun renderEditorialPhoto(
         context: Context,
         config: WidgetConfig,
-        width: Int = WIDGET_BITMAP_W,
-        height: Int = WIDGET_BITMAP_H
+        width: Int = WIDGET_PHOTO_W,
+        height: Int = WIDGET_PHOTO_H
     ): Bitmap {
-        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val safeW = width.coerceIn(240, 720)
+        val safeH = height.coerceIn(140, 420)
+        val output = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        val srcFile = File(context.filesDir, SOURCE_FILE)
 
-        if (config.hasCustomPhoto && srcFile.exists()) {
-            val src = BitmapFactory.decodeFile(srcFile.absolutePath)
+        val files = resolvePhotoFiles(context, config)
+        val totalPhotos = files.size
+        val activeIdx = if (totalPhotos > 0) config.activePhotoIndex.coerceIn(0, totalPhotos - 1) else 0
+        val activeFile = files.getOrNull(activeIdx)?.let { File(context.filesDir, it) }
+
+        if (activeFile != null && activeFile.exists()) {
+            val src = BitmapFactory.decodeFile(activeFile.absolutePath)
             if (src != null) {
-                drawZoomedPannedBitmap(canvas, src, width, height, config.zoom, config.panX, config.panY)
+                drawZoomedPannedBitmap(canvas, src, safeW, safeH, config.zoom, config.panX, config.panY)
                 src.recycle()
             } else {
-                drawFallbackGradient(canvas, width, height)
+                drawFallbackGradient(canvas, safeW, safeH, config.palette)
             }
         } else {
-            drawFallbackGradient(canvas, width, height)
+            drawFallbackGradient(canvas, safeW, safeH, config.palette)
         }
 
-        // Base dim scrim
-        val flatAlpha = ((config.dimPercent / 100f) * 0.65f * 255f).roundToInt().coerceIn(0, 220)
-        val flatPaint = Paint().apply { color = Color.argb(flatAlpha, 0, 0, 0) }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), flatPaint)
+        // Optional light dim scrim controlled by user (defaults to 8% so photo stays crisp & bright)
+        if (config.dimPercent > 0) {
+            val flatAlpha = ((config.dimPercent / 100f) * 0.55f * 255f).roundToInt().coerceIn(0, 180)
+            val flatPaint = Paint().apply { color = Color.argb(flatAlpha, 0, 0, 0) }
+            canvas.drawRect(0f, 0f, safeW.toFloat(), safeH.toFloat(), flatPaint)
+        }
 
-        // Smart edge gradient scrim so top/bottom text stays legible while center faces stay bright
-        val edgeShader = LinearGradient(
-            0f, 0f, 0f, height.toFloat(),
-            intArrayOf(
-                Color.argb(150, 0, 0, 0),
-                Color.argb(8, 0, 0, 0),
-                Color.argb(8, 0, 0, 0),
-                Color.argb(180, 0, 0, 0)
-            ),
-            floatArrayOf(0f, 0.36f, 0.64f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        val edgePaint = Paint().apply { shader = edgeShader }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), edgePaint)
+        // Subtle bottom vignette when multiple photos exist so the FrameLayout dots stay legible
+        if (totalPhotos >= 2) {
+            val gradH = safeH * 0.22f
+            val bottomShader = LinearGradient(
+                0f,
+                safeH - gradH,
+                0f,
+                safeH.toFloat(),
+                intArrayOf(Color.TRANSPARENT, Color.argb(115, 0, 0, 0)),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(
+                0f,
+                safeH - gradH,
+                safeW.toFloat(),
+                safeH.toFloat(),
+                Paint().apply { shader = bottomShader }
+            )
+        }
 
         return output
+    }
+
+    /**
+     * Renders a tiny crisp transparent bitmap of pill+circle slide indicators (e.g. ▬▬ ● ●)
+     * for R.id.widget_photo_dots so indicators never crop or collide at any widget aspect ratio.
+     */
+    fun renderDotsStrip(count: Int, activeIdx: Int, activeColor: Int): Bitmap {
+        val safeCount = count.coerceIn(2, MAX_PHOTOS)
+        val safeActive = activeIdx.coerceIn(0, safeCount - 1)
+        val dotH = 14f
+        val activeW = 34f
+        val idleW = 14f
+        val gap = 10f
+        val totalW = (activeW + (safeCount - 1) * idleW + (safeCount - 1) * gap).roundToInt().coerceAtLeast(40)
+        val bmp = Bitmap.createBitmap(totalW, dotH.roundToInt(), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        var x = 0f
+        for (i in 0 until safeCount) {
+            val w = if (i == safeActive) activeW else idleW
+            paint.color = if (i == safeActive) activeColor else Color.argb(115, 255, 255, 255)
+            canvas.drawRoundRect(RectF(x, 0f, x + w, dotH), dotH / 2f, dotH / 2f, paint)
+            x += w + gap
+        }
+        return bmp
     }
 
     private fun drawZoomedPannedBitmap(
@@ -141,7 +229,6 @@ object PhotoProcessor {
         val dstAspect = dstW.toFloat() / dstH.toFloat()
         val srcAspect = src.width.toFloat() / src.height.toFloat()
 
-        // Base centerCrop rect
         val baseCropW: Float
         val baseCropH: Float
         if (srcAspect > dstAspect) {
@@ -152,12 +239,10 @@ object PhotoProcessor {
             baseCropH = baseCropW / dstAspect
         }
 
-        // Apply real zoom
         val clampedZoom = zoom.coerceIn(1.0f, 2.0f)
         val cropW = baseCropW / clampedZoom
         val cropH = baseCropH / clampedZoom
 
-        // Apply pan X & pan Y inside remaining slack
         val maxLeft = (src.width - cropW).coerceAtLeast(0f)
         val maxTop = (src.height - cropH).coerceAtLeast(0f)
         val left = (maxLeft * panX.coerceIn(0f, 1f)).roundToInt()
@@ -170,18 +255,30 @@ object PhotoProcessor {
             (top + cropH).roundToInt().coerceAtMost(src.height)
         )
         val dstRect = RectF(0f, 0f, dstW.toFloat(), dstH.toFloat())
-        canvas.drawBitmap(src, srcRect, dstRect, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        canvas.drawBitmap(
+            src,
+            srcRect,
+            dstRect,
+            Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        )
     }
 
-    private fun drawFallbackGradient(canvas: Canvas, width: Int, height: Int) {
+    private fun drawFallbackGradient(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        palette: EditorialPalette
+    ) {
+        val topColor = when (palette) {
+            EditorialPalette.NAVY -> Color.parseColor("#1E3A5F")
+            EditorialPalette.FOREST -> Color.parseColor("#14532D")
+            EditorialPalette.SLATE -> Color.parseColor("#27272A")
+            EditorialPalette.ESPRESSO -> Color.parseColor("#3E2C22")
+        }
         val shader = LinearGradient(
             0f, 0f, width.toFloat(), height.toFloat(),
-            intArrayOf(
-                Color.parseColor("#14532D"),
-                Color.parseColor("#0B1712"),
-                Color.parseColor("#09090B")
-            ),
-            floatArrayOf(0f, 0.55f, 1f),
+            intArrayOf(topColor, palette.cardHex, Color.parseColor("#09090B")),
+            floatArrayOf(0f, 0.6f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), Paint().apply { this.shader = shader })
