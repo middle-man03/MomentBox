@@ -96,9 +96,9 @@ object LyricsRepository {
         palette: EditorialPalette,
         lyricsEnabled: Boolean
     ): CharSequence {
-        val brightColor = Color.WHITE
+        val brightColor = palette.lyricActiveHex
         val pastColor = palette.textHex
-        val dimColor = withAlpha(palette.textHex, 0.46f)
+        val dimColor = withAlpha(palette.textHex, if (palette.isLight) 0.40f else 0.46f)
         val mutedColor = palette.mutedHex
 
         if (!lyricsEnabled) {

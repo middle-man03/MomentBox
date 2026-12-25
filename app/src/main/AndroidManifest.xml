@@ -8,9 +8,15 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- Optional query to launch Spotify directly from the widget -->
+    <!-- Package visibility for Spotify launch AND granting FileProvider HD image URI read access to Home Launchers -->
     <queries>
         <package android:name="com.spotify.music" />
+        <package android:name="com.miui.home" />
+        <package android:name="com.mi.android.globallauncher" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
     </queries>
 
     <application
@@ -22,6 +28,17 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MomentBox">
 
+        <!-- FileProvider delivers full 1280px 32-bit HD widget photos (~140-byte URI over Binder, zero blur!) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="com.momentbox.app.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -32,7 +49,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Home Screen Widget (Polaroid Editorial 4x3 default, resizable 4x2..4x4) -->
+        <!-- Home Screen Widget (20 Themes, Tasks + Notes Drawer, 1.5K HD Photo) -->
         <receiver
             android:name=".widget.MomentBoxWidgetProvider"
             android:exported="true"
@@ -45,6 +62,8 @@
                 <action android:name="com.momentbox.app.ACTION_PREV_PHOTO" />
                 <action android:name="com.momentbox.app.ACTION_NEXT_PHOTO" />
                 <action android:name="com.momentbox.app.ACTION_TOGGLE_DRAWER" />
+                <action android:name="com.momentbox.app.ACTION_SWITCH_DRAWER_TASKS" />
+                <action android:name="com.momentbox.app.ACTION_SWITCH_DRAWER_NOTES" />
                 <action android:name="com.momentbox.app.ACTION_TOGGLE_TASK" />
                 <action android:name="com.momentbox.app.ACTION_COMPLETE_REMINDER" />
                 <action android:name="com.momentbox.app.ACTION_OPEN_SPOTIFY" />

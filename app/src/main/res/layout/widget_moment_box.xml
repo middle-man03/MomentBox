@@ -5,19 +5,29 @@
     android:layout_height="match_parent"
     android:orientation="vertical">
 
-    <!-- Polaroid Editorial Straight (0°) Card -->
     <LinearLayout
         android:id="@+id/widget_card_container"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:background="@drawable/bg_card_navy"
+        android:background="@drawable/th_polaroid_card"
         android:orientation="vertical"
         android:paddingHorizontal="10dp"
         android:paddingTop="8dp"
         android:paddingBottom="9dp">
 
-        <!-- 1. Slim Header Strip: Elegant Quote Between Top Edge & Photo (Zero Overlap) -->
+        <TextView
+            android:id="@+id/widget_masthead_tag"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
+
+        <FrameLayout
+            android:id="@+id/widget_masthead_divider"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/widget_quote_text"
             android:layout_width="match_parent"
@@ -33,23 +43,26 @@
             android:textColor="#F1F5F9"
             android:textSize="11.5sp" />
 
-        <!-- 2A. Unobstructed Straight Photo Area -->
         <FrameLayout
-            android:id="@+id/widget_photo_container"
+            android:id="@+id/widget_secondary_pod"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">
 
-            <ImageView
-                android:id="@+id/widget_bg_image"
+            <FrameLayout
+                android:id="@+id/widget_photo_container"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="@drawable/bg_photo_clip"
-                android:clipToOutline="true"
-                android:contentDescription="Foto MomentBox"
-                android:scaleType="centerCrop" />
+                android:layout_height="match_parent">
 
-            <!-- Counter Badge (01/03) -->
+                <ImageView
+                    android:id="@+id/widget_bg_image"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/th_polaroid_clip"
+                    android:clipToOutline="true"
+                    android:contentDescription="Foto HD MomentBox"
+                    android:scaleType="centerCrop" />
+                
             <TextView
                 android:id="@+id/widget_photo_counter"
                 android:layout_width="wrap_content"
@@ -66,7 +79,6 @@
                 android:textSize="8.5sp"
                 android:visibility="gone" />
 
-            <!-- Previous Photo Arrow -->
             <ImageButton
                 android:id="@+id/widget_btn_prev_photo"
                 android:layout_width="24dp"
@@ -80,7 +92,6 @@
                 android:src="@drawable/ic_chevron_left"
                 android:visibility="gone" />
 
-            <!-- Next Photo Arrow -->
             <ImageButton
                 android:id="@+id/widget_btn_next_photo"
                 android:layout_width="24dp"
@@ -94,7 +105,6 @@
                 android:src="@drawable/ic_chevron_right"
                 android:visibility="gone" />
 
-            <!-- Pill + Dot Slide Indicators -->
             <ImageView
                 android:id="@+id/widget_photo_dots"
                 android:layout_width="wrap_content"
@@ -104,201 +114,317 @@
                 android:contentDescription="Indikator slide foto"
                 android:scaleType="fitCenter"
                 android:visibility="gone" />
+            </FrameLayout>
         </FrameLayout>
 
-        <!-- 2B. Inline Task Drawer (Used in 4x2 / 4x3 so tasks never clip or collide!) -->
-        <LinearLayout
-            android:id="@+id/widget_inline_drawer"
-            android:layout_width="match_parent"
+        
+    <LinearLayout
+        android:id="@+id/widget_inline_drawer"
+        android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:gravity="top"
-            android:orientation="vertical"
             android:paddingHorizontal="2dp"
             android:paddingVertical="2dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingBottom="3dp">
+
+            <TextView
+                android:id="@+id/widget_inline_tab_tasks"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/th_leica_tab_act"
+                android:fontFamily="sans-serif-medium"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="2.5dp"
+                android:text="✓ Tugas (0)"
+                android:textColor="#0C0C0D"
+                android:textSize="9sp" />
+
+            <TextView
+                android:id="@+id/widget_inline_tab_notes"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/th_leica_row"
+                android:fontFamily="sans-serif-medium"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="2.5dp"
+                android:text="✎ Catatan (0)"
+                android:textColor="#A39B8B"
+                android:textSize="9sp" />
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/widget_inline_add_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/th_leica_row"
+                android:fontFamily="sans-serif-medium"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="2.5dp"
+                android:text="+ Baru"
+                android:textColor="#C8A96E"
+                android:textSize="9sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/widget_inline_empty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingVertical="8dp"
+            android:text="Belum ada item · Ketuk + Baru"
+            android:textColor="#A39B8B"
+            android:textSize="10sp"
+            android:visibility="gone" />
+        
+        <LinearLayout
+            android:id="@+id/widget_inline_task_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:background="@drawable/th_leica_row"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/widget_inline_task_1_check"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:text="○"
+                android:textColor="#C8A96E"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/widget_inline_task_1_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="Tugas"
+                android:textColor="#F3F0E8"
+                android:textSize="10.5sp" />
+
+            <TextView
+                android:id="@+id/widget_inline_task_1_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:fontFamily="monospace"
+                android:text="09:30"
+                android:textColor="#A39B8B"
+                android:textSize="9sp" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/widget_inline_task_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:background="@drawable/th_leica_row"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/widget_inline_task_2_check"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:text="○"
+                android:textColor="#C8A96E"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/widget_inline_task_2_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="Tugas"
+                android:textColor="#F3F0E8"
+                android:textSize="10.5sp" />
+
+            <TextView
+                android:id="@+id/widget_inline_task_2_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:fontFamily="monospace"
+                android:text="09:30"
+                android:textColor="#A39B8B"
+                android:textSize="9sp" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/widget_inline_task_3"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:background="@drawable/th_leica_row"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/widget_inline_task_3_check"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:text="○"
+                android:textColor="#C8A96E"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/widget_inline_task_3_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="Tugas"
+                android:textColor="#F3F0E8"
+                android:textSize="10.5sp" />
+
+            <TextView
+                android:id="@+id/widget_inline_task_3_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:fontFamily="monospace"
+                android:text="09:30"
+                android:textColor="#A39B8B"
+                android:textSize="9sp" />
+        </LinearLayout>
+        
+        <LinearLayout
+            android:id="@+id/widget_inline_note_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/th_leica_row"
+            android:orientation="vertical"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="5dp"
             android:visibility="gone">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingBottom="4dp">
+                android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/widget_inline_drawer_title"
+                    android:id="@+id/widget_inline_note_1_title"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
                     android:fontFamily="sans-serif-medium"
-                    android:letterSpacing="0.04"
                     android:maxLines="1"
-                    android:text="DAFTAR TUGAS"
-                    android:textColor="#94A3B8"
-                    android:textSize="9sp" />
+                    android:text="✎ Catatan"
+                    android:textColor="#F3F0E8"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
 
                 <TextView
-                    android:id="@+id/widget_inline_add_btn"
+                    android:id="@+id/widget_inline_note_1_meta"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="2dp"
-                    android:text="+ Tambah"
-                    android:textColor="#93C5FD"
-                    android:textSize="9.5sp" />
+                    android:layout_marginStart="6dp"
+                    android:text="Dipin"
+                    android:textColor="#C8A96E"
+                    android:textSize="8.5sp" />
             </LinearLayout>
 
             <TextView
-                android:id="@+id/widget_inline_empty"
+                android:id="@+id/widget_inline_note_1_body"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:paddingVertical="10dp"
-                android:text="Belum ada pengingat · Ketuk + Tambah"
-                android:textColor="#94A3B8"
-                android:textSize="10.5sp"
-                android:visibility="gone" />
-
-            <!-- Task Row 1 -->
-            <LinearLayout
-                android:id="@+id/widget_inline_task_1"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:background="@drawable/bg_row_navy"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="5dp"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/widget_inline_task_1_check"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:text="○"
-                    android:textColor="#38BDF8"
-                    android:textSize="11sp" />
-
-                <TextView
-                    android:id="@+id/widget_inline_task_1_title"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="7dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:fontFamily="sans-serif-medium"
-                    android:maxLines="1"
-                    android:text="Tugas 1"
-                    android:textColor="#F1F5F9"
-                    android:textSize="10.5sp" />
-
-                <TextView
-                    android:id="@+id/widget_inline_task_1_time"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:fontFamily="monospace"
-                    android:text="09:30"
-                    android:textColor="#94A3B8"
-                    android:textSize="9.5sp" />
-            </LinearLayout>
-
-            <!-- Task Row 2 -->
-            <LinearLayout
-                android:id="@+id/widget_inline_task_2"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_row_navy"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="5dp"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/widget_inline_task_2_check"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:text="○"
-                    android:textColor="#38BDF8"
-                    android:textSize="11sp" />
-
-                <TextView
-                    android:id="@+id/widget_inline_task_2_title"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="7dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:fontFamily="sans-serif-medium"
-                    android:maxLines="1"
-                    android:text="Tugas 2"
-                    android:textColor="#F1F5F9"
-                    android:textSize="10.5sp" />
-
-                <TextView
-                    android:id="@+id/widget_inline_task_2_time"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:fontFamily="monospace"
-                    android:text="14:00"
-                    android:textColor="#94A3B8"
-                    android:textSize="9.5sp" />
-            </LinearLayout>
-
-            <!-- Task Row 3 -->
-            <LinearLayout
-                android:id="@+id/widget_inline_task_3"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:background="@drawable/bg_row_navy"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="5dp"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/widget_inline_task_3_check"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:text="○"
-                    android:textColor="#38BDF8"
-                    android:textSize="11sp" />
-
-                <TextView
-                    android:id="@+id/widget_inline_task_3_title"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="7dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:fontFamily="sans-serif-medium"
-                    android:maxLines="1"
-                    android:text="Tugas 3"
-                    android:textColor="#F1F5F9"
-                    android:textSize="10.5sp" />
-
-                <TextView
-                    android:id="@+id/widget_inline_task_3_time"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:fontFamily="monospace"
-                    android:text="21:00"
-                    android:textColor="#94A3B8"
-                    android:textSize="9.5sp" />
-            </LinearLayout>
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:text="Isi catatan..."
+                android:textColor="#A39B8B"
+                android:textSize="9.5sp" />
         </LinearLayout>
+        <LinearLayout
+            android:id="@+id/widget_inline_note_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/th_leica_row"
+            android:orientation="vertical"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="5dp"
+            android:visibility="gone">
 
-        <!-- 3. Dark Editorial Caption: Word-by-Word Lyrics + Task Pill -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/widget_inline_note_2_title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:text="✎ Catatan"
+                    android:textColor="#F3F0E8"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/widget_inline_note_2_meta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="Dipin"
+                    android:textColor="#C8A96E"
+                    android:textSize="8.5sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/widget_inline_note_2_body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:text="Isi catatan..."
+                android:textColor="#A39B8B"
+                android:textSize="9.5sp" />
+        </LinearLayout>
+    </LinearLayout>
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -325,17 +451,41 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:background="@drawable/bg_pill_navy"
+                android:background="@drawable/th_polaroid_pill"
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
-                android:paddingHorizontal="9dp"
+                android:paddingHorizontal="8dp"
                 android:paddingVertical="3dp"
-                android:text="0 Tugas ▾"
+                android:text="0✓ · 0✎ ▾"
                 android:textColor="#E2E8F0"
-                android:textSize="9.5sp" />
+                android:textSize="9sp" />
         </LinearLayout>
 
-        <!-- Divider -->
+        
+        <ProgressBar
+            android:id="@+id/widget_hifi_progress_dark"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3.5dp"
+            android:layout_marginHorizontal="2dp"
+            android:layout_marginTop="5dp"
+            android:max="100"
+            android:progress="35"
+            android:progressDrawable="@drawable/bg_hifi_progress_dark"
+            android:visibility="gone" />
+
+        <ProgressBar
+            android:id="@+id/widget_hifi_progress_light"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3.5dp"
+            android:layout_marginHorizontal="2dp"
+            android:layout_marginTop="5dp"
+            android:max="100"
+            android:progress="35"
+            android:progressDrawable="@drawable/bg_hifi_progress_light"
+            android:visibility="gone" />
+
         <FrameLayout
             android:id="@+id/widget_caption_divider"
             android:layout_width="match_parent"
@@ -345,7 +495,7 @@
             android:layout_marginBottom="6dp"
             android:background="#1E293B" />
 
-        <!-- 4. Spotify Transport Bar: Status Dot + Track Label + Prev / Play-Pause / Next -->
+        
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -388,7 +538,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:layout_marginStart="6dp"
-                android:background="@drawable/bg_btn_sec_navy"
+                android:background="@drawable/th_leica_sec"
                 android:contentDescription="Lagu sebelumnya"
                 android:padding="5dp"
                 android:scaleType="fitCenter"
@@ -399,7 +549,7 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:layout_marginStart="4dp"
-                android:background="@drawable/bg_btn_pri_navy"
+                android:background="@drawable/th_leica_pri"
                 android:contentDescription="Jeda atau Putar"
                 android:padding="5dp"
                 android:scaleType="fitCenter"
@@ -410,23 +560,22 @@
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:layout_marginStart="4dp"
-                android:background="@drawable/bg_btn_sec_navy"
+                android:background="@drawable/th_leica_sec"
                 android:contentDescription="Lagu selanjutnya"
                 android:padding="5dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_skip_next" />
         </LinearLayout>
     </LinearLayout>
-
-    <!-- Optional External Bottom Drawer Card (Used automatically when widget is resized tall >= 285dp) -->
+    
     <LinearLayout
         android:id="@+id/widget_bottom_drawer_card"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:background="@drawable/bg_card_navy"
-        android:orientation="vertical"
+        android:background="@drawable/th_leica_card"
         android:padding="10dp"
+        android:orientation="vertical"
         android:visibility="gone">
 
         <LinearLayout
@@ -434,52 +583,71 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingBottom="4dp">
+            android:paddingBottom="3dp">
 
             <TextView
-                android:id="@+id/widget_bottom_drawer_title"
-                android:layout_width="0dp"
+                android:id="@+id/widget_bottom_tab_tasks"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
+                android:background="@drawable/th_leica_tab_act"
                 android:fontFamily="sans-serif-medium"
-                android:letterSpacing="0.04"
-                android:maxLines="1"
-                android:text="DAFTAR TUGAS"
-                android:textColor="#94A3B8"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="2.5dp"
+                android:text="✓ Tugas (0)"
+                android:textColor="#0C0C0D"
                 android:textSize="9sp" />
+
+            <TextView
+                android:id="@+id/widget_bottom_tab_notes"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/th_leica_row"
+                android:fontFamily="sans-serif-medium"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="2.5dp"
+                android:text="✎ Catatan (0)"
+                android:textColor="#A39B8B"
+                android:textSize="9sp" />
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
 
             <TextView
                 android:id="@+id/widget_bottom_add_btn"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:background="@drawable/th_leica_row"
                 android:fontFamily="sans-serif-medium"
-                android:paddingHorizontal="6dp"
-                android:paddingVertical="2dp"
-                android:text="+ Tambah"
-                android:textColor="#93C5FD"
-                android:textSize="9.5sp" />
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="2.5dp"
+                android:text="+ Baru"
+                android:textColor="#C8A96E"
+                android:textSize="9sp" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/widget_bottom_empty"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingVertical="6dp"
-            android:text="Belum ada pengingat · Ketuk + Tambah"
-            android:textColor="#94A3B8"
-            android:textSize="10.5sp"
+            android:paddingVertical="8dp"
+            android:text="Belum ada item · Ketuk + Baru"
+            android:textColor="#A39B8B"
+            android:textSize="10sp"
             android:visibility="gone" />
-
+        
         <LinearLayout
             android:id="@+id/widget_bottom_task_1"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"
-            android:background="@drawable/bg_row_navy"
+            android:background="@drawable/th_leica_row"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="8dp"
-            android:paddingVertical="5dp"
+            android:paddingVertical="4dp"
             android:visibility="gone">
 
             <TextView
@@ -488,7 +656,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:text="○"
-                android:textColor="#38BDF8"
+                android:textColor="#C8A96E"
                 android:textSize="11sp" />
 
             <TextView
@@ -500,8 +668,8 @@
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
-                android:text="Tugas 1"
-                android:textColor="#F1F5F9"
+                android:text="Tugas"
+                android:textColor="#F3F0E8"
                 android:textSize="10.5sp" />
 
             <TextView
@@ -511,20 +679,19 @@
                 android:layout_marginStart="6dp"
                 android:fontFamily="monospace"
                 android:text="09:30"
-                android:textColor="#94A3B8"
-                android:textSize="9.5sp" />
+                android:textColor="#A39B8B"
+                android:textSize="9sp" />
         </LinearLayout>
-
         <LinearLayout
             android:id="@+id/widget_bottom_task_2"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:background="@drawable/bg_row_navy"
+            android:layout_marginTop="3dp"
+            android:background="@drawable/th_leica_row"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="8dp"
-            android:paddingVertical="5dp"
+            android:paddingVertical="4dp"
             android:visibility="gone">
 
             <TextView
@@ -533,7 +700,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:text="○"
-                android:textColor="#38BDF8"
+                android:textColor="#C8A96E"
                 android:textSize="11sp" />
 
             <TextView
@@ -545,8 +712,8 @@
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
-                android:text="Tugas 2"
-                android:textColor="#F1F5F9"
+                android:text="Tugas"
+                android:textColor="#F3F0E8"
                 android:textSize="10.5sp" />
 
             <TextView
@@ -555,21 +722,20 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:fontFamily="monospace"
-                android:text="14:00"
-                android:textColor="#94A3B8"
-                android:textSize="9.5sp" />
+                android:text="09:30"
+                android:textColor="#A39B8B"
+                android:textSize="9sp" />
         </LinearLayout>
-
         <LinearLayout
             android:id="@+id/widget_bottom_task_3"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:background="@drawable/bg_row_navy"
+            android:layout_marginTop="3dp"
+            android:background="@drawable/th_leica_row"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="8dp"
-            android:paddingVertical="5dp"
+            android:paddingVertical="4dp"
             android:visibility="gone">
 
             <TextView
@@ -578,7 +744,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:text="○"
-                android:textColor="#38BDF8"
+                android:textColor="#C8A96E"
                 android:textSize="11sp" />
 
             <TextView
@@ -590,8 +756,8 @@
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
-                android:text="Tugas 3"
-                android:textColor="#F1F5F9"
+                android:text="Tugas"
+                android:textColor="#F3F0E8"
                 android:textSize="10.5sp" />
 
             <TextView
@@ -600,8 +766,111 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:fontFamily="monospace"
-                android:text="21:00"
-                android:textColor="#94A3B8"
+                android:text="09:30"
+                android:textColor="#A39B8B"
+                android:textSize="9sp" />
+        </LinearLayout>
+        
+        <LinearLayout
+            android:id="@+id/widget_bottom_note_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/th_leica_row"
+            android:orientation="vertical"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="5dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/widget_bottom_note_1_title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:text="✎ Catatan"
+                    android:textColor="#F3F0E8"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/widget_bottom_note_1_meta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="Dipin"
+                    android:textColor="#C8A96E"
+                    android:textSize="8.5sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/widget_bottom_note_1_body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:text="Isi catatan..."
+                android:textColor="#A39B8B"
+                android:textSize="9.5sp" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/widget_bottom_note_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/th_leica_row"
+            android:orientation="vertical"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="5dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/widget_bottom_note_2_title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:text="✎ Catatan"
+                    android:textColor="#F3F0E8"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/widget_bottom_note_2_meta"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="Dipin"
+                    android:textColor="#C8A96E"
+                    android:textSize="8.5sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/widget_bottom_note_2_body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:text="Isi catatan..."
+                android:textColor="#A39B8B"
                 android:textSize="9.5sp" />
         </LinearLayout>
     </LinearLayout>

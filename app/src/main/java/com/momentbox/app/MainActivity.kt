@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,11 +44,12 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -60,6 +62,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -91,6 +94,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -99,10 +103,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.momentbox.app.data.DrawerTab
 import com.momentbox.app.data.EditorialPalette
 import com.momentbox.app.data.MediaPlaybackState
+import com.momentbox.app.data.NoteEntity
 import com.momentbox.app.data.QuoteAlign
 import com.momentbox.app.data.ReminderEntity
+import com.momentbox.app.data.ThemeArchetype
 import com.momentbox.app.data.WidgetConfig
 import com.momentbox.app.data.WidgetPreferences
 import com.momentbox.app.media.LyricsRepository
@@ -116,9 +123,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+
+    private val navTabState = mutableIntStateOf(0)
+    private val navSubTabState = mutableStateOf(DrawerTab.NOTES)
+    private val navTriggerState = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -131,52 +144,87 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val initialTab = intent?.getIntExtra(EXTRA_OPEN_TAB, 0) ?: 0
+        applyNavigationIntent(intent)
+
         setContent {
-            MomentBoxRoot(initialTab = initialTab)
+            MomentBoxStudioAppTheme {
+                MomentBoxRoot(
+                    externalTab = navTabState.intValue,
+                    externalSubTab = navSubTabState.value,
+                    externalNavTrigger = navTriggerState.intValue
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyNavigationIntent(intent)
+    }
+
+    private fun applyNavigationIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.hasExtra(EXTRA_OPEN_TAB)) {
+            navTabState.intValue = intent.getIntExtra(EXTRA_OPEN_TAB, 0)
+            val sub = intent.getStringExtra(EXTRA_OPEN_SUBTAB)
+            if (!sub.isNullOrBlank()) {
+                navSubTabState.value = DrawerTab.fromId(sub)
+            }
+            navTriggerState.intValue++
         }
     }
 
     companion object {
         const val EXTRA_OPEN_TAB = "extra_open_tab"
+        const val EXTRA_OPEN_SUBTAB = "extra_open_subtab"
     }
 }
 
+/**
+ * Consistent dark studio shell so controls & text fields always remain 100% legible
+ * whether the user selects a Dark Mode or Light Mode widget theme!
+ */
 @Composable
-private fun MomentBoxTheme(
-    palette: EditorialPalette,
-    content: @Composable () -> Unit
-) {
-    val accent = Color(palette.dotActiveHex)
-    val cardSurface = Color(palette.cardHex)
-    val rowSurface = Color(palette.rowBgHex)
+private fun MomentBoxStudioAppTheme(content: @Composable () -> Unit) {
     val scheme = darkColorScheme(
-        primary = accent,
-        onPrimary = Color(0xFF090D16),
-        background = Color(0xFF07090E),
-        surface = cardSurface,
-        surfaceVariant = rowSurface,
-        onBackground = Color(palette.textHex),
-        onSurface = Color(palette.textHex)
+        primary = Color(0xFFE5C787),
+        onPrimary = Color(0xFF12100C),
+        background = Color(0xFF090B10),
+        surface = Color(0xFF12151E),
+        surfaceVariant = Color(0xFF1B202D),
+        onBackground = Color(0xFFF3F4F6),
+        onSurface = Color(0xFFF3F4F6)
     )
     MaterialTheme(colorScheme = scheme, content = content)
 }
 
 @Composable
-private fun MomentBoxRoot(initialTab: Int) {
-    var selectedTab by remember { mutableIntStateOf(initialTab) }
+private fun MomentBoxRoot(
+    externalTab: Int,
+    externalSubTab: DrawerTab,
+    externalNavTrigger: Int
+) {
+    var selectedTab by remember { mutableIntStateOf(externalTab) }
+    var selectedSubTab by remember { mutableStateOf(externalSubTab) }
+
+    LaunchedEffect(externalNavTrigger) {
+        selectedTab = externalTab
+        selectedSubTab = externalSubTab
+    }
+
     val context = LocalContext.current
     val app = context.applicationContext as MomentBoxApp
     val prefs = remember { WidgetPreferences(context) }
 
-    // Wait for real DataStore emission (null until loaded) so Studio never mounts with empty fake defaults!
     val loadedConfig by prefs.configFlow.collectAsState(initial = null)
     val mediaFlowState by prefs.mediaFlow.collectAsState(initial = MediaPlaybackState())
     var liveMediaOverride by remember { mutableStateOf<MediaPlaybackState?>(null) }
     val mediaState = liveMediaOverride ?: mediaFlowState
-    val reminders by app.database.reminderDao().observeAll().collectAsState(initial = emptyList())
 
-    // Refresh live Spotify session and recover any on-disk photos once real config has loaded
+    val reminders by app.database.reminderDao().observeAll().collectAsState(initial = emptyList())
+    val notes by app.database.noteDao().observeAll().collectAsState(initial = emptyList())
+
     LaunchedEffect(loadedConfig != null) {
         val cfg = loadedConfig ?: return@LaunchedEffect
         val recovered = withContext(Dispatchers.IO) {
@@ -199,47 +247,45 @@ private fun MomentBoxRoot(initialTab: Int) {
         liveMediaOverride = null
     }
 
-    val activePalette = loadedConfig?.palette ?: EditorialPalette.NAVY
-
-    MomentBoxTheme(palette = activePalette) {
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    NavigationBarItem(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        icon = { Icon(Icons.Default.Tune, contentDescription = "Studio") },
-                        label = { Text("Studio") }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        icon = { Icon(Icons.Default.Notifications, contentDescription = "Tugas") },
-                        label = { Text("Tugas") }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        icon = { Icon(Icons.Default.MusicNote, contentDescription = "Spotify & Lirik") },
-                        label = { Text("Lirik & Izin") }
-                    )
-                }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBarItem(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    icon = { Icon(Icons.Default.Tune, contentDescription = "Studio") },
+                    label = { Text("20 Tema") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    icon = { Icon(Icons.Default.EditNote, contentDescription = "Tugas & Catatan") },
+                    label = { Text("Tugas & Note") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Default.MusicNote, contentDescription = "Spotify & Lirik") },
+                    label = { Text("Lirik & Izin") }
+                )
             }
-        ) { padding ->
-            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                val readyConfig = loadedConfig
-                if (readyConfig != null) {
-                    when (selectedTab) {
-                        0 -> WidgetStudioScreen(
-                            savedConfig = readyConfig,
-                            prefs = prefs,
-                            reminders = reminders,
-                            mediaState = mediaState,
-                            onSave = { config ->
-                                prefs.saveConfig(config)
-                                MomentBoxWidgetProvider.requestDirectUpdate(context)
-                            },
+        }
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            val readyConfig = loadedConfig
+            if (readyConfig != null) {
+                when (selectedTab) {
+                    0 -> WidgetStudioScreen(
+                        savedConfig = readyConfig,
+                        prefs = prefs,
+                        reminders = reminders,
+                        notes = notes,
+                        mediaState = mediaState,
+                        onSave = { config ->
+                            prefs.saveConfig(config)
+                            MomentBoxWidgetProvider.requestDirectUpdate(context)
+                        },
                         onToggleTaskFromPreview = { item ->
                             val updated = item.copy(isDone = !item.isDone)
                             app.database.reminderDao().update(updated)
@@ -256,13 +302,19 @@ private fun MomentBoxRoot(initialTab: Int) {
                                     )
                                 )
                             }
-                            MomentBoxWidgetProvider.triggerUpdate(context)
+                            MomentBoxWidgetProvider.requestDirectUpdate(context)
                         },
-                        onOpenTasksTab = { selectedTab = 1 }
+                        onOpenTasksAndNotes = { targetSub ->
+                            selectedSubTab = targetSub
+                            selectedTab = 1
+                        }
                     )
-                    1 -> RemindersScreen(
+                    1 -> TasksAndNotesScreen(
+                        initialSubTab = selectedSubTab,
+                        onSubTabChanged = { selectedSubTab = it },
                         reminders = reminders,
-                        onAdd = { title, hour, minute ->
+                        notes = notes,
+                        onAddReminder = { title, hour, minute ->
                             val trigger = ReminderScheduler.computeNextTriggerMillis(hour, minute)
                             val entity = ReminderEntity(
                                 title = title,
@@ -272,9 +324,10 @@ private fun MomentBoxRoot(initialTab: Int) {
                             )
                             val id = app.database.reminderDao().insert(entity)
                             ReminderScheduler.schedule(context, entity.copy(id = id))
-                            MomentBoxWidgetProvider.triggerUpdate(context)
+                            prefs.setDrawerTab(DrawerTab.TASKS)
+                            MomentBoxWidgetProvider.requestDirectUpdate(context)
                         },
-                        onToggle = { item ->
+                        onToggleReminder = { item ->
                             val updated = item.copy(isDone = !item.isDone)
                             app.database.reminderDao().update(updated)
                             if (updated.isDone) {
@@ -290,16 +343,55 @@ private fun MomentBoxRoot(initialTab: Int) {
                                     )
                                 )
                             }
-                            MomentBoxWidgetProvider.triggerUpdate(context)
+                            MomentBoxWidgetProvider.requestDirectUpdate(context)
                         },
-                        onDelete = { item ->
+                        onDeleteReminder = { item ->
                             ReminderScheduler.cancel(context, item.id)
                             app.database.reminderDao().delete(item)
                             MomentBoxWidgetProvider.requestDirectUpdate(context)
+                        },
+                        onSaveNote = { existingId, title, body, isPinned ->
+                            val now = System.currentTimeMillis()
+                            if (existingId != null && existingId > 0L) {
+                                app.database.noteDao().update(
+                                    NoteEntity(
+                                        id = existingId,
+                                        title = title,
+                                        body = body,
+                                        isPinned = isPinned,
+                                        updatedAtMillis = now
+                                    )
+                                )
+                            } else {
+                                app.database.noteDao().insert(
+                                    NoteEntity(
+                                        title = title,
+                                        body = body,
+                                        isPinned = isPinned,
+                                        updatedAtMillis = now
+                                    )
+                                )
+                            }
+                            if (isPinned) {
+                                prefs.setDrawerTab(DrawerTab.NOTES)
+                            }
+                            MomentBoxWidgetProvider.requestDirectUpdate(context)
+                        },
+                        onTogglePinNote = { note ->
+                            app.database.noteDao().update(
+                                note.copy(
+                                    isPinned = !note.isPinned,
+                                    updatedAtMillis = System.currentTimeMillis()
+                                )
+                            )
+                            MomentBoxWidgetProvider.requestDirectUpdate(context)
+                        },
+                        onDeleteNote = { note ->
+                            app.database.noteDao().delete(note)
+                            MomentBoxWidgetProvider.requestDirectUpdate(context)
                         }
                     )
-                    2 -> SpotifyHyperOsScreen(mediaState = mediaState, palette = readyConfig.palette)
-                }
+                    2 -> SpotifyHyperOsScreen(mediaState = mediaState)
                 }
             }
         }
@@ -311,19 +403,21 @@ private fun WidgetStudioScreen(
     savedConfig: WidgetConfig,
     prefs: WidgetPreferences,
     reminders: List<ReminderEntity>,
+    notes: List<NoteEntity>,
     mediaState: MediaPlaybackState,
     onSave: suspend (WidgetConfig) -> Unit,
     onToggleTaskFromPreview: suspend (ReminderEntity) -> Unit,
-    onOpenTasksTab: () -> Unit
+    onOpenTasksAndNotes: (DrawerTab) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var draft by remember { mutableStateOf(savedConfig) }
+    var themeModeTabLight by remember { mutableStateOf(savedConfig.palette.isLight) }
     var previewDrawerOpen by remember { mutableStateOf(false) }
+    var previewDrawerTab by remember { mutableStateOf(savedConfig.drawerTab) }
     var photoVersion by remember { mutableIntStateOf(0) }
 
-    // Sync external widget changes (e.g. photo arrow tap or disk recovery) without resetting user's draft MutableState
-    LaunchedEffect(savedConfig.photoFiles, savedConfig.activePhotoIndex, savedConfig.drawerOpen) {
+    LaunchedEffect(savedConfig.photoFiles, savedConfig.activePhotoIndex, savedConfig.drawerOpen, savedConfig.drawerTab) {
         var updated = draft
         if (savedConfig.photoFiles.isNotEmpty() && savedConfig.photoFiles != updated.photoFiles) {
             updated = updated.copy(
@@ -336,23 +430,24 @@ private fun WidgetStudioScreen(
                 activePhotoIndex = savedConfig.activePhotoIndex.coerceIn(0, updated.photoFiles.lastIndex)
             )
         }
-        if (savedConfig.drawerOpen != updated.drawerOpen) {
-            updated = updated.copy(drawerOpen = savedConfig.drawerOpen)
+        if (savedConfig.drawerOpen != updated.drawerOpen || savedConfig.drawerTab != updated.drawerTab) {
+            updated = updated.copy(
+                drawerOpen = savedConfig.drawerOpen,
+                drawerTab = savedConfig.drawerTab
+            )
         }
         if (updated != draft) {
             draft = updated
         }
     }
 
-    // Automatic debounced save so changes never vanish even if user presses Home without tapping Save
     LaunchedEffect(draft) {
         if (draft != savedConfig) {
-            delay(280L)
+            delay(260L)
             onSave(draft)
         }
     }
 
-    // Live synced lyrics & smooth 140ms ticker inside Studio preview
     var activeLyrics by remember { mutableStateOf<TrackLyrics?>(null) }
     var liveTickMs by remember { mutableLongStateOf(0L) }
 
@@ -373,6 +468,7 @@ private fun WidgetStudioScreen(
         }
     }
 
+    // Full 32-bit 1080p HD in-app preview bitmap (never blurry 520px RGB_565!)
     val previewBitmap = remember(
         draft.photoFiles,
         draft.activePhotoIndex,
@@ -383,7 +479,11 @@ private fun WidgetStudioScreen(
         draft.palette,
         photoVersion
     ) {
-        PhotoProcessor.renderEditorialPhoto(context, draft, width = 520, height = 274, useCache = false)
+        if (draft.palette.archetype == ThemeArchetype.VINYL_SPLIT) {
+            PhotoProcessor.renderVinylCompositeBitmap(context, draft, width = 760, height = 640)
+        } else {
+            PhotoProcessor.renderEditorialPhoto(context, draft, width = 1080, height = 570)
+        }
     }
 
     val multiPhotoPicker = rememberLauncherForActivityResult(
@@ -411,7 +511,7 @@ private fun WidgetStudioScreen(
                 onSave(nextConfig)
                 Toast.makeText(
                     context,
-                    "Foto tersimpan (${updatedList.size}/${PhotoProcessor.MAX_PHOTOS})",
+                    "Foto 1.5K HD tersimpan (${updatedList.size}/${PhotoProcessor.MAX_PHOTOS})",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -419,12 +519,18 @@ private fun WidgetStudioScreen(
     }
 
     val pal = draft.palette
-    val cardColor = Color(pal.cardHex)
-    val borderColor = Color(pal.borderHex)
-    val dividerColor = Color(pal.dividerHex)
-    val textColor = Color(pal.textHex)
-    val mutedColor = Color(pal.mutedHex)
     val pendingCount = reminders.count { !it.isDone }
+    val notesCount = notes.size
+
+    val lyricAnnotated = remember(
+        mediaState,
+        activeLyrics,
+        draft.palette,
+        draft.lyricsEnabled,
+        liveTickMs
+    ) {
+        buildComposeLyricPreview(mediaState, activeLyrics, draft.palette, draft.lyricsEnabled)
+    }
 
     Column(
         modifier = Modifier
@@ -433,416 +539,279 @@ private fun WidgetStudioScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text("Polaroid Editorial", fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "Preview 1:1 widget Xiaomi 15T Pro · ${pal.displayName}",
-                    fontSize = 12.sp,
-                    color = mutedColor
-                )
-            }
+        Column {
+            Text(
+                "Studio Widget · 20 Tema HD",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                "${pal.num} · ${pal.displayName} (${if (pal.isLight) "Mode Terang" else "Mode Gelap"}) · Render 1.5K 32-bit",
+                fontSize = 12.sp,
+                color = Color(0xFF94A3B8)
+            )
         }
 
-        // 1:1 Live Polaroid Editorial Straight (0°) Preview Card
-        Column(
+        // Live 1:1 Archetype-Accurate Preview Stage
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(cardColor)
-                .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-                .padding(horizontal = 10.dp, vertical = 9.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(if (pal.isLight) Color(0xFFD6D3CD) else Color(0xFF06070A))
+                .padding(10.dp)
         ) {
-            // Slim Header Quote Strip (Above Photo — Zero Overlap!)
-            val trimmedQuote = draft.quote.trim()
-            if (trimmedQuote.isNotEmpty()) {
-                val displayQuote = if (
-                    (trimmedQuote.startsWith("“") && trimmedQuote.endsWith("”")) ||
-                    (trimmedQuote.startsWith("\"") && trimmedQuote.endsWith("\""))
-                ) trimmedQuote else "“$trimmedQuote”"
-
-                Text(
-                    text = displayQuote,
-                    color = textColor,
-                    fontSize = 11.5.sp,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = when (draft.quoteAlign) {
-                        QuoteAlign.LEFT -> TextAlign.Start
-                        QuoteAlign.CENTER -> TextAlign.Center
-                        QuoteAlign.RIGHT -> TextAlign.End
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp)
-                        .padding(bottom = 6.dp)
-                )
-            }
-
-            // Photo Frame (0° Straight, Unobstructed)
-            val totalPhotos = draft.photoFiles.size
-            val safePhotoIdx = if (totalPhotos > 0) {
-                draft.activePhotoIndex.coerceIn(0, totalPhotos - 1)
-            } else 0
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(168.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black)
-            ) {
-                Image(
-                    bitmap = previewBitmap.asImageBitmap(),
-                    contentDescription = "Preview Foto",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                if (totalPhotos >= 2) {
-                    // 01/03 Counter Pill
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(7.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x6B000000))
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = String.format(Locale.US, "%02d/%02d", safePhotoIdx + 1, totalPhotos),
-                            color = Color(0xEBFFFFFF),
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-
-                    // Prev Arrow
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(start = 6.dp)
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x66000000))
-                            .clickable {
-                                val prev = (safePhotoIdx - 1 + totalPhotos) % totalPhotos
-                                draft = draft.copy(activePhotoIndex = prev)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.ChevronLeft,
-                            contentDescription = "Foto sebelumnya",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    // Next Arrow
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 6.dp)
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x66000000))
-                            .clickable {
-                                val next = (safePhotoIdx + 1) % totalPhotos
-                                draft = draft.copy(activePhotoIndex = next)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.ChevronRight,
-                            contentDescription = "Foto berikutnya",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    // Pill + Dot Indicator Row
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        for (i in 0 until totalPhotos) {
-                            val isAct = i == safePhotoIdx
-                            Box(
-                                modifier = Modifier
-                                    .width(if (isAct) 14.dp else 6.dp)
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (isAct) Color(pal.dotActiveHex) else Color(0x6BFFFFFF)
-                                    )
-                            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LiveThemePreviewCard(
+                    draft = draft,
+                    previewBitmap = previewBitmap,
+                    lyricAnnotated = lyricAnnotated,
+                    mediaState = mediaState,
+                    pendingCount = pendingCount,
+                    notesCount = notesCount,
+                    previewDrawerOpen = previewDrawerOpen,
+                    onToggleDrawer = { previewDrawerOpen = !previewDrawerOpen },
+                    onStepPhoto = { delta ->
+                        val total = draft.photoFiles.size
+                        if (total >= 2) {
+                            val next = ((draft.activePhotoIndex + delta) % total + total) % total
+                            draft = draft.copy(activePhotoIndex = next)
                         }
+                    },
+                    onTransport = { act ->
+                        MediaNotificationListener.dispatchTransport(context, act)
                     }
-                }
-            }
-
-            // Lyrics + Task Pill Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, start = 2.dp, end = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val lyricAnnotated = remember(
-                    mediaState,
-                    activeLyrics,
-                    draft.palette,
-                    draft.lyricsEnabled,
-                    liveTickMs
-                ) {
-                    buildComposeLyricPreview(mediaState, activeLyrics, draft.palette, draft.lyricsEnabled)
-                }
-
-                Text(
-                    text = lyricAnnotated,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
                 )
 
-                Spacer(Modifier.width(8.dp))
+                // Interactive Dual-Tab Tasks & Notes Preview Drawer
+                if (previewDrawerOpen) {
+                    val cardBg = Color(pal.cardHex)
+                    val borderCol = Color(pal.borderHex)
+                    val rowBg = Color(pal.rowBgHex)
+                    val txtCol = Color(pal.textHex)
+                    val mutCol = Color(pal.mutedHex)
+                    val actCol = Color(pal.checkHex)
+                    val actFg = Color(pal.tabActiveTextHex)
+                    val isTasks = previewDrawerTab == DrawerTab.TASKS
 
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(pal.pillBgHex))
-                        .border(1.dp, Color(pal.pillBorderHex), RoundedCornerShape(999.dp))
-                        .clickable { previewDrawerOpen = !previewDrawerOpen }
-                        .padding(horizontal = 9.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = "$pendingCount Tugas ${if (previewDrawerOpen) "▴" else "▾"}",
-                        color = Color(pal.pillTextHex),
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
-                thickness = 1.dp,
-                color = dividerColor
-            )
-
-            // Spotify Row: Status Dot + Track + 3 Transport Buttons (Prev, Play/Pause, Next)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
+                    Column(
                         modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(if (mediaState.isActive) Color(pal.spotifyHex) else mutedColor)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (mediaState.isActive) {
-                            "${mediaState.title} · ${mediaState.artist}"
-                        } else {
-                            "Ketuk untuk buka Spotify"
-                        },
-                        color = mutedColor,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(Modifier.width(6.dp))
-
-                // Prev Track
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color(pal.btnSecBgHex))
-                        .clickable {
-                            MediaNotificationListener.dispatchTransport(
-                                context,
-                                MediaNotificationListener.TransportAction.PREV
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Default.SkipPrevious,
-                        contentDescription = "Sebelumnya",
-                        tint = Color(pal.btnSecTextHex),
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-
-                Spacer(Modifier.width(4.dp))
-
-                // Play / Pause
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color(pal.btnPrimaryBgHex))
-                        .clickable {
-                            MediaNotificationListener.dispatchTransport(
-                                context,
-                                MediaNotificationListener.TransportAction.PLAY_PAUSE
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (mediaState.isActive && mediaState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = "Jeda / Putar",
-                        tint = Color(pal.btnPrimaryTextHex),
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-
-                Spacer(Modifier.width(4.dp))
-
-                // Next Track
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color(pal.btnSecBgHex))
-                        .clickable {
-                            MediaNotificationListener.dispatchTransport(
-                                context,
-                                MediaNotificationListener.TransportAction.NEXT
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Default.SkipNext,
-                        contentDescription = "Selanjutnya",
-                        tint = Color(pal.btnSecTextHex),
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-        }
-
-        // Interactive Preview Task Drawer when toggled
-        if (previewDrawerOpen) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(cardColor)
-                    .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("DAFTAR TUGAS", fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = mutedColor)
-                    Text(
-                        "+ Tambah",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(pal.dotActiveHex),
-                        modifier = Modifier.clickable { onOpenTasksTab() }
-                    )
-                }
-                if (reminders.isEmpty()) {
-                    Text(
-                        "Belum ada pengingat · Ketuk + Tambah",
-                        fontSize = 11.sp,
-                        color = mutedColor,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
-                } else {
-                    reminders.take(3).forEach { task ->
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(pal.cardRadiusDp.dp))
+                            .background(cardBg)
+                            .border(1.dp, borderCol, RoundedCornerShape(pal.cardRadiusDp.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(pal.rowBgHex))
-                                .clickable { scope.launch { onToggleTaskFromPreview(task) } }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isTasks) actCol else rowBg)
+                                        .clickable {
+                                            previewDrawerTab = DrawerTab.TASKS
+                                            draft = draft.copy(drawerTab = DrawerTab.TASKS)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        "✓ Tugas ($pendingCount)",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isTasks) actFg else mutCol
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (!isTasks) actCol else rowBg)
+                                        .clickable {
+                                            previewDrawerTab = DrawerTab.NOTES
+                                            draft = draft.copy(drawerTab = DrawerTab.NOTES)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        "✎ Catatan ($notesCount)",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (!isTasks) actFg else mutCol
+                                    )
+                                }
+                            }
                             Text(
-                                text = if (task.isDone) "✓" else "○",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (task.isDone) Color(pal.checkHex) else mutedColor
-                            )
-                            Spacer(Modifier.width(7.dp))
-                            Text(
-                                text = task.title,
-                                fontSize = 11.sp,
-                                color = if (task.isDone) mutedColor else textColor,
-                                textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = String.format(Locale.US, "%02d:%02d", task.hour, task.minute),
+                                "+ Baru",
                                 fontSize = 9.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = mutedColor
+                                fontWeight = FontWeight.Bold,
+                                color = actCol,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(rowBg)
+                                    .clickable { onOpenTasksAndNotes(previewDrawerTab) }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
                             )
+                        }
+
+                        if (isTasks) {
+                            if (reminders.isEmpty()) {
+                                Text("Belum ada tugas · Ketuk + Baru", fontSize = 10.5.sp, color = mutCol)
+                            } else {
+                                reminders.take(3).forEach { task ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(rowBg)
+                                            .clickable { scope.launch { onToggleTaskFromPreview(task) } }
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (task.isDone) "✓" else "○",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (task.isDone) actCol else mutCol
+                                        )
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(
+                                            text = task.title,
+                                            fontSize = 10.5.sp,
+                                            color = if (task.isDone) mutCol else txtCol,
+                                            textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = String.format(Locale.US, "%02d:%02d", task.hour, task.minute),
+                                            fontSize = 9.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = mutCol
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            if (notes.isEmpty()) {
+                                Text("Belum ada catatan · Ketuk + Baru", fontSize = 10.5.sp, color = mutCol)
+                            } else {
+                                notes.take(2).forEach { note ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(rowBg)
+                                            .clickable { onOpenTasksAndNotes(DrawerTab.NOTES) }
+                                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                "✎ ${note.title}",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = txtCol,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (note.isPinned) {
+                                                Text("Dipin", fontSize = 8.5.sp, color = actCol)
+                                            }
+                                        }
+                                        if (note.body.isNotBlank()) {
+                                            Text(
+                                                note.body,
+                                                fontSize = 9.5.sp,
+                                                color = mutCol,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Section 1: 4 Elegant Dark Palettes
+        // Section 1: 20 Built-in Themes (10 Dark + 10 Light)
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Tema Warna Gelap", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                val paletteChunks = EditorialPalette.entries.chunked(2)
-                paletteChunks.forEach { rowItems ->
+                Text("Pilih Tema Bawaan (20 Tema)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+
+                // Mode Switcher: 10 Dark vs 10 Light
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF0A0C12))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (!themeModeTabLight) Color(0xFF1F2637) else Color.Transparent)
+                            .clickable { themeModeTabLight = false }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "☾ 10 Mode Gelap",
+                            fontSize = 12.sp,
+                            fontWeight = if (!themeModeTabLight) FontWeight.Bold else FontWeight.Medium,
+                            color = if (!themeModeTabLight) Color.White else Color(0xFF94A3B8)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (themeModeTabLight) Color(0xFFFDE68A) else Color.Transparent)
+                            .clickable { themeModeTabLight = true }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "☀ 10 Mode Terang",
+                            fontSize = 12.sp,
+                            fontWeight = if (themeModeTabLight) FontWeight.Bold else FontWeight.Medium,
+                            color = if (themeModeTabLight) Color(0xFF111317) else Color(0xFF94A3B8)
+                        )
+                    }
+                }
+
+                val filteredThemes = remember(themeModeTabLight) {
+                    EditorialPalette.entries.filter { it.isLight == themeModeTabLight }
+                }
+                filteredThemes.chunked(2).forEach { rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         rowItems.forEach { option ->
                             val selected = draft.palette == option
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(Color(option.cardHex))
                                     .border(
-                                        width = if (selected) 1.8.dp else 1.dp,
-                                        color = if (selected) Color(option.dotActiveHex) else Color(option.borderHex),
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) Color(0xFFFBBF24) else Color(option.borderHex),
                                         shape = RoundedCornerShape(12.dp)
                                     )
                                     .clickable {
@@ -850,20 +819,33 @@ private fun WidgetStudioScreen(
                                         draft = updated
                                         scope.launch { onSave(updated) }
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 10.dp, vertical = 9.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(14.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(option.dotActiveHex))
-                                )
-                                Spacer(Modifier.width(8.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "${option.num} · ${option.badge}",
+                                        fontSize = 9.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = Color(option.mutedHex),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(option.dotActiveHex))
+                                    )
+                                }
+                                Spacer(Modifier.height(3.dp))
                                 Text(
                                     text = option.displayName,
                                     fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                     color = Color(option.textHex),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -900,11 +882,11 @@ private fun WidgetStudioScreen(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(
-                                    if (active) Color(pal.pillBgHex) else Color.Transparent
+                                    if (active) Color(0xFF232B3E) else Color.Transparent
                                 )
                                 .border(
                                     1.dp,
-                                    if (active) Color(pal.dotActiveHex) else borderColor,
+                                    if (active) Color(0xFFE5C787) else Color(0xFF2A3142),
                                     RoundedCornerShape(10.dp)
                                 )
                                 .clickable { draft = draft.copy(quoteAlign = alignOpt) }
@@ -915,7 +897,7 @@ private fun WidgetStudioScreen(
                                 text = alignOpt.label,
                                 fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) textColor else mutedColor
+                                color = if (active) Color.White else Color(0xFF94A3B8)
                             )
                         }
                     }
@@ -923,23 +905,22 @@ private fun WidgetStudioScreen(
             }
         }
 
-        // Section 3: Multi-Photo Slide Gallery + Crop
+        // Section 3: 1.5K HD Multi-Photo Slide Gallery + Crop
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Galeri Slide Foto (${draft.photoFiles.size}/${PhotoProcessor.MAX_PHOTOS})",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                Text(
+                    "Galeri Slide Foto 1.5K HD (${draft.photoFiles.size}/${PhotoProcessor.MAX_PHOTOS})",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Foto baru disimpan hingga 2560px (32-bit + rotasi EXIF) & dikirim ke widget kualitas penuh 1280px tanpa kompromi.",
+                    fontSize = 11.sp,
+                    color = Color(0xFF94A3B8)
+                )
 
                 OutlinedButton(
                     onClick = {
@@ -953,9 +934,9 @@ private fun WidgetStudioScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         if (draft.photoFiles.isEmpty()) {
-                            "Pilih Beberapa Foto dari Galeri"
+                            "Pilih Foto HD dari Galeri"
                         } else {
-                            "Tambah Foto Slide"
+                            "Tambah Foto HD Baru"
                         }
                     )
                 }
@@ -969,11 +950,11 @@ private fun WidgetStudioScreen(
                             val isSelected = index == draft.activePhotoIndex
                             Box(
                                 modifier = Modifier
-                                    .size(width = 86.dp, height = 62.dp)
+                                    .size(width = 88.dp, height = 64.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .border(
                                         width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) Color(pal.dotActiveHex) else borderColor,
+                                        color = if (isSelected) Color(0xFFE5C787) else Color(0xFF2B3244),
                                         shape = RoundedCornerShape(10.dp)
                                     )
                                     .clickable {
@@ -1013,9 +994,7 @@ private fun WidgetStudioScreen(
                                             val remaining = draft.photoFiles.toMutableList().also {
                                                 it.removeAt(index)
                                             }
-                                            if (fileName != PhotoProcessor.LEGACY_SOURCE_FILE) {
-                                                PhotoProcessor.deletePhotoFile(context, fileName)
-                                            }
+                                            PhotoProcessor.deletePhotoFile(context, fileName)
                                             val nextIdx = if (remaining.isEmpty()) 0
                                             else draft.activePhotoIndex.coerceIn(0, remaining.lastIndex)
                                             val updated = draft.copy(
@@ -1100,16 +1079,570 @@ private fun WidgetStudioScreen(
             onClick = {
                 scope.launch {
                     onSave(draft)
-                    Toast.makeText(context, "Widget Polaroid Editorial diperbarui!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Widget HD diperbarui!", Toast.LENGTH_SHORT).show()
                 }
             },
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(pal.btnPrimaryBgHex),
-                contentColor = Color(pal.btnPrimaryTextHex)
+                containerColor = Color(0xFFE5C787),
+                contentColor = Color(0xFF111317)
             )
         ) {
             Text("Terapkan ke Widget", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun LiveThemePreviewCard(
+    draft: WidgetConfig,
+    previewBitmap: android.graphics.Bitmap,
+    lyricAnnotated: AnnotatedString,
+    mediaState: MediaPlaybackState,
+    pendingCount: Int,
+    notesCount: Int,
+    previewDrawerOpen: Boolean,
+    onToggleDrawer: () -> Unit,
+    onStepPhoto: (Int) -> Unit,
+    onTransport: (MediaNotificationListener.TransportAction) -> Unit
+) {
+    val pal = draft.palette
+    val cardColor = Color(pal.cardHex)
+    val card2Color = Color(pal.card2Hex)
+    val borderColor = Color(pal.borderHex)
+    val dividerColor = Color(pal.dividerHex)
+    val textColor = Color(pal.textHex)
+    val mutedColor = Color(pal.mutedHex)
+
+    val totalPhotos = draft.photoFiles.size
+    val safePhotoIdx = if (totalPhotos > 0) draft.activePhotoIndex.coerceIn(0, totalPhotos - 1) else 0
+    val counterStr = String.format(Locale.US, "%02d/%02d", safePhotoIdx + 1, totalPhotos.coerceAtLeast(1))
+    val trimmedQuote = draft.quote.trim()
+    val rawNoQuotes = trimmedQuote.removePrefix("“").removeSuffix("”").removeSurrounding("\"")
+    val displayQuote = if (trimmedQuote.isEmpty()) "" else if (
+        pal == EditorialPalette.NOTHING || pal == EditorialPalette.TE_PAPER
+    ) rawNoQuotes else "“$rawNoQuotes”"
+
+    val qAlign = when (draft.quoteAlign) {
+        QuoteAlign.LEFT -> TextAlign.Start
+        QuoteAlign.CENTER -> TextAlign.Center
+        QuoteAlign.RIGHT -> TextAlign.End
+    }
+    val arrow = if (previewDrawerOpen) "▴" else "▾"
+    val shortPill = "${pendingCount}✓ · ${notesCount}✎ $arrow"
+    val btnShape = if (
+        pal == EditorialPalette.NOTHING || pal == EditorialPalette.TE_PAPER ||
+        pal == EditorialPalette.BRAUN || pal == EditorialPalette.RAMS_SNOW
+    ) RoundedCornerShape(7.dp) else CircleShape
+
+    @Composable
+    fun TransportButtons() {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(btnShape)
+                    .background(Color(pal.btnSecBgHex))
+                    .clickable { onTransport(MediaNotificationListener.TransportAction.PREV) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = Color(pal.btnSecTextHex), modifier = Modifier.size(14.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(btnShape)
+                    .background(Color(pal.btnPrimaryBgHex))
+                    .clickable { onTransport(MediaNotificationListener.TransportAction.PLAY_PAUSE) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (mediaState.isActive && mediaState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = "Play/Pause",
+                    tint = Color(pal.btnPrimaryTextHex),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(btnShape)
+                    .background(Color(pal.btnSecBgHex))
+                    .clickable { onTransport(MediaNotificationListener.TransportAction.NEXT) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color(pal.btnSecTextHex), modifier = Modifier.size(14.dp))
+            }
+        }
+    }
+
+    @Composable
+    fun PhotoBox(heightDp: Int) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(heightDp.dp)
+                .clip(RoundedCornerShape(pal.photoRadiusDp.dp))
+                .background(Color.Black)
+        ) {
+            Image(
+                bitmap = previewBitmap.asImageBitmap(),
+                contentDescription = "Preview Foto HD",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (totalPhotos >= 2) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 6.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x66000000))
+                        .clickable { onStepPhoto(-1) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.ChevronLeft, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x66000000))
+                        .clickable { onStepPhoto(1) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+                Row(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    for (i in 0 until totalPhotos) {
+                        val isAct = i == safePhotoIdx
+                        Box(
+                            modifier = Modifier
+                                .width(if (isAct) 13.dp else 5.dp)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(if (isAct) Color(pal.dotActiveHex) else Color(0x6BFFFFFF))
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    when (pal.archetype) {
+        ThemeArchetype.VINYL_SPLIT -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(170.dp)
+                    .clip(RoundedCornerShape(pal.cardRadiusDp.dp))
+                    .background(cardColor)
+                    .border(1.dp, borderColor, RoundedCornerShape(pal.cardRadiusDp.dp))
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(modifier = Modifier.width(134.dp).fillMaxHeight()) {
+                    Image(
+                        bitmap = previewBitmap.asImageBitmap(),
+                        contentDescription = "Vinyl Sleeve HD",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (pal.isLight) "LP · SIDE A" else "SIDE A",
+                                fontSize = 8.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(pal.dotActiveHex)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(Color(pal.pillBgHex))
+                                    .border(1.dp, Color(pal.pillBorderHex), RoundedCornerShape(99.dp))
+                                    .clickable { onToggleDrawer() }
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(shortPill, fontSize = 8.5.sp, color = Color(pal.pillTextHex))
+                            }
+                        }
+                        if (displayQuote.isNotEmpty()) {
+                            Text(
+                                displayQuote,
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontStyle = FontStyle.Italic,
+                                color = textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = qAlign,
+                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                            )
+                        }
+                    }
+                    Text(lyricAnnotated, fontSize = 10.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Column {
+                        HorizontalDivider(thickness = 1.dp, color = dividerColor, modifier = Modifier.padding(bottom = 5.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (mediaState.isActive) mediaState.title else "Spotify",
+                                fontSize = 9.sp,
+                                color = mutedColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 4.dp)
+                            )
+                            TransportButtons()
+                        }
+                    }
+                }
+            }
+        }
+
+        ThemeArchetype.SMOKE_GLASS -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(226.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .border(1.dp, borderColor, RoundedCornerShape(22.dp))
+            ) {
+                Image(
+                    bitmap = previewBitmap.asImageBitmap(),
+                    contentDescription = "Full Bleed HD",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(9.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(card2Color)
+                            .border(1.dp, borderColor, RoundedCornerShape(99.dp))
+                            .padding(horizontal = 11.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            displayQuote.ifBlank { "MomentBox" },
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Serif,
+                            color = textColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = qAlign,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (totalPhotos >= 2) {
+                            Text(counterStr, fontSize = 8.5.sp, fontFamily = FontFamily.Monospace, color = mutedColor)
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(cardColor)
+                            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(lyricAnnotated, fontSize = 10.5.sp, maxLines = 2, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .background(Color(pal.pillBgHex))
+                                    .clickable { onToggleDrawer() }
+                                    .padding(horizontal = 8.dp, vertical = 2.5.dp)
+                            ) {
+                                Text(shortPill, fontSize = 8.5.sp, color = Color(pal.pillTextHex))
+                            }
+                        }
+                        HorizontalDivider(thickness = 1.dp, color = dividerColor)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(pal.spotifyHex)))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                if (mediaState.isActive) "${mediaState.title} · ${mediaState.artist}" else "Ketuk untuk buka Spotify",
+                                fontSize = 9.5.sp,
+                                color = mutedColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            TransportButtons()
+                        }
+                    }
+                }
+            }
+        }
+
+        ThemeArchetype.BENTO_MODULAR -> {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(pal.cardRadiusDp.dp))
+                        .background(cardColor)
+                        .border(1.dp, borderColor, RoundedCornerShape(pal.cardRadiusDp.dp))
+                        .padding(8.dp)
+                ) {
+                    if (displayQuote.isNotEmpty()) {
+                        Text(
+                            displayQuote,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Serif,
+                            color = textColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = qAlign,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp, start = 4.dp, end = 4.dp)
+                        )
+                    }
+                    PhotoBox(heightDp = 140)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1.85f)
+                            .clip(RoundedCornerShape(pal.cardRadiusDp.dp))
+                            .background(cardColor)
+                            .border(1.dp, borderColor, RoundedCornerShape(pal.cardRadiusDp.dp))
+                            .padding(9.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(lyricAnnotated, fontSize = 10.5.sp, maxLines = 2, minLines = 2)
+                        HorizontalDivider(thickness = 1.dp, color = dividerColor)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(pal.spotifyHex)))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                if (mediaState.isActive) "${mediaState.title} · ${mediaState.artist}" else "Ketuk untuk buka Spotify",
+                                fontSize = 9.sp,
+                                color = mutedColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(pal.cardRadiusDp.dp))
+                            .background(card2Color)
+                            .border(1.dp, borderColor, RoundedCornerShape(pal.cardRadiusDp.dp))
+                            .padding(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(pal.pillBgHex))
+                                .border(1.dp, Color(pal.pillBorderHex), RoundedCornerShape(8.dp))
+                                .clickable { onToggleDrawer() }
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(shortPill, fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold, color = Color(pal.pillTextHex))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        TransportButtons()
+                    }
+                }
+            }
+        }
+
+        else -> {
+            val isMasthead = pal.archetype == ThemeArchetype.MASTHEAD
+            val hasInnerBezel = pal == EditorialPalette.GALLERY ||
+                pal == EditorialPalette.LOUVRE_MAT ||
+                pal == EditorialPalette.BRAUN ||
+                pal == EditorialPalette.RAMS_SNOW
+            val showHiFi = pal == EditorialPalette.BRAUN || pal == EditorialPalette.RAMS_SNOW
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(pal.cardRadiusDp.dp))
+                    .background(cardColor)
+                    .border(1.dp, borderColor, RoundedCornerShape(pal.cardRadiusDp.dp))
+                    .padding(horizontal = 10.dp, vertical = 9.dp)
+            ) {
+                if (isMasthead) {
+                    val tag = when (pal) {
+                        EditorialPalette.LEICA -> "400TX · 0${safePhotoIdx + 1}A"
+                        EditorialPalette.LEICA_SILVER -> "● M6 · 0${safePhotoIdx + 1}A"
+                        EditorialPalette.GALLERY, EditorialPalette.LOUVRE_MAT -> "PLATE I"
+                        EditorialPalette.NOTHING, EditorialPalette.TE_PAPER -> "[$counterStr]"
+                        EditorialPalette.KINFOLK, EditorialPalette.KINFOLK_CREAM -> "ISSUE 0${safePhotoIdx + 1}"
+                        EditorialPalette.BRAUN -> "● MB-09"
+                        EditorialPalette.RAMS_SNOW -> "● SK-19"
+                        else -> ""
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            tag,
+                            fontSize = 8.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(pal.dotActiveHex),
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                        if (displayQuote.isNotEmpty()) {
+                            Text(
+                                displayQuote,
+                                fontSize = 11.sp,
+                                fontFamily = if (pal == EditorialPalette.NOTHING || pal == EditorialPalette.TE_PAPER) FontFamily.Monospace else FontFamily.Serif,
+                                color = textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = qAlign,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = dividerColor, modifier = Modifier.padding(bottom = 6.dp))
+                } else if (displayQuote.isNotEmpty()) {
+                    Text(
+                        displayQuote,
+                        color = textColor,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = qAlign,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 6.dp)
+                    )
+                }
+
+                if (hasInnerBezel) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape((pal.photoRadiusDp + 3).dp))
+                            .background(card2Color)
+                            .border(1.dp, borderColor, RoundedCornerShape((pal.photoRadiusDp + 3).dp))
+                            .padding(5.dp)
+                    ) {
+                        PhotoBox(heightDp = 154)
+                    }
+                } else {
+                    PhotoBox(heightDp = 164)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 2.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = lyricAnnotated,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(if (btnShape == CircleShape) RoundedCornerShape(999.dp) else RoundedCornerShape(6.dp))
+                            .background(Color(pal.pillBgHex))
+                            .border(
+                                1.dp,
+                                Color(pal.pillBorderHex),
+                                if (btnShape == CircleShape) RoundedCornerShape(999.dp) else RoundedCornerShape(6.dp)
+                            )
+                            .clickable { onToggleDrawer() }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = if (isMasthead) shortPill else "$pendingCount Tugas · $notesCount Note $arrow",
+                            color = Color(pal.pillTextHex),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                if (showHiFi) {
+                    LinearProgressIndicator(
+                        progress = { (if (mediaState.isActive) mediaState.progressPercent().coerceAtLeast(18) else 25) / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 5.dp, start = 2.dp, end = 2.dp)
+                            .height(3.5.dp)
+                            .clip(RoundedCornerShape(99.dp)),
+                        color = Color(0xFFEA580C),
+                        trackColor = if (pal.isLight) Color(0xFFD4D4D8) else Color(0xFF27272A)
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
+                    thickness = 1.dp,
+                    color = dividerColor
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (mediaState.isActive) Color(pal.spotifyHex) else mutedColor)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (mediaState.isActive) "${mediaState.title} · ${mediaState.artist}" else "Ketuk untuk buka Spotify",
+                            color = mutedColor,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    TransportButtons()
+                }
+            }
         }
     }
 }
@@ -1120,9 +1653,9 @@ private fun buildComposeLyricPreview(
     palette: EditorialPalette,
     lyricsEnabled: Boolean
 ): AnnotatedString {
-    val bright = Color.White
+    val bright = Color(palette.lyricActiveHex)
     val past = Color(palette.textHex)
-    val dim = Color(palette.textHex).copy(alpha = 0.46f)
+    val dim = Color(palette.textHex).copy(alpha = if (palette.isLight) 0.40f else 0.46f)
     val muted = Color(palette.mutedHex)
 
     if (!lyricsEnabled) {
@@ -1211,119 +1744,385 @@ private fun LabeledSlider(
 }
 
 @Composable
-private fun RemindersScreen(
+private fun TasksAndNotesScreen(
+    initialSubTab: DrawerTab,
+    onSubTabChanged: (DrawerTab) -> Unit,
     reminders: List<ReminderEntity>,
-    onAdd: suspend (String, Int, Int) -> Unit,
-    onToggle: suspend (ReminderEntity) -> Unit,
-    onDelete: suspend (ReminderEntity) -> Unit
+    notes: List<NoteEntity>,
+    onAddReminder: suspend (String, Int, Int) -> Unit,
+    onToggleReminder: suspend (ReminderEntity) -> Unit,
+    onDeleteReminder: suspend (ReminderEntity) -> Unit,
+    onSaveNote: suspend (Long?, String, String, Boolean) -> Unit,
+    onTogglePinNote: suspend (NoteEntity) -> Unit,
+    onDeleteNote: suspend (NoteEntity) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var title by remember { mutableStateOf("") }
+    var activeSubTab by remember(initialSubTab) { mutableStateOf(initialSubTab) }
+
+    // Note Composer State
+    var editingNoteId by remember { mutableStateOf<Long?>(null) }
+    var noteTitle by remember { mutableStateOf("") }
+    var noteBody by remember { mutableStateOf("") }
+    var notePinned by remember { mutableStateOf(true) }
+
+    // Task Composer State
+    var taskTitle by remember { mutableStateOf("") }
     var hour by remember { mutableIntStateOf(9) }
     var minute by remember { mutableIntStateOf(30) }
+
+    val dateFmt = remember { SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault()) }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Daftar Tugas & Reminder", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        Text("Tugas & Catatan Offline", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(
-            "Tersimpan offline (Room SQLite) & langsung bisa dicentang dari Task Bar di widget.",
+            "Tersimpan permanen di HP & langsung muncul di laci 2-tab widget.",
             fontSize = 12.sp,
             color = Color(0xFF94A3B8)
         )
 
-        OutlinedTextField(
-            value = title,
-            onValueChange = { title = it },
-            label = { Text("Judul tugas / pengingat") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
+        // Sub-Tab Switcher: [ ✎ Catatan | ✓ Pengingat Tugas ]
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            OutlinedButton(
-                onClick = {
-                    TimePickerDialog(context, { _, h, m ->
-                        hour = h
-                        minute = m
-                    }, hour, minute, true).show()
-                },
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(String.format(Locale.US, "Jam: %02d:%02d", hour, minute))
-            }
-            Button(
-                onClick = {
-                    val clean = title.trim()
-                    if (clean.isNotEmpty()) {
-                        scope.launch {
-                            onAdd(clean, hour, minute)
-                            title = ""
-                        }
+            val isNotes = activeSubTab == DrawerTab.NOTES
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (isNotes) Color(0xFFE5C787) else Color.Transparent)
+                    .clickable {
+                        activeSubTab = DrawerTab.NOTES
+                        onSubTabChanged(DrawerTab.NOTES)
                     }
-                },
-                enabled = title.isNotBlank()
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Tambah")
+                Text(
+                    "✎ Catatan (${notes.size})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isNotes) Color(0xFF111317) else Color(0xFFCBD5E1)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (!isNotes) Color(0xFFE5C787) else Color.Transparent)
+                    .clickable {
+                        activeSubTab = DrawerTab.TASKS
+                        onSubTabChanged(DrawerTab.TASKS)
+                    }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "✓ Tugas (${reminders.count { !it.isDone }})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (!isNotes) Color(0xFF111317) else Color(0xFFCBD5E1)
+                )
             }
         }
 
-        if (reminders.isEmpty()) {
+        if (activeSubTab == DrawerTab.NOTES) {
+            // Note Composer Card
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    "Belum ada tugas. Tambah satu biar muncul di Task Bar widget.",
-                    modifier = Modifier.padding(16.dp),
-                    fontSize = 13.sp,
-                    color = Color(0xFF94A3B8)
-                )
-            }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(reminders, key = { it.id }) { item ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
+                        Text(
+                            if (editingNoteId != null) "Edit Catatan" else "Bikin Catatan Baru",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (editingNoteId != null) {
+                            Text(
+                                "Batal",
+                                fontSize = 12.sp,
+                                color = Color(0xFFF87171),
+                                modifier = Modifier.clickable {
+                                    editingNoteId = null
+                                    noteTitle = ""
+                                    noteBody = ""
+                                    notePinned = true
+                                }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = noteTitle,
+                        onValueChange = { noteTitle = it.take(60) },
+                        label = { Text("Judul catatan") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = noteBody,
+                        onValueChange = { noteBody = it.take(300) },
+                        label = { Text("Isi catatan singkat...") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = notePinned,
+                                onCheckedChange = { notePinned = it }
+                            )
+                            Text("Pin ke laci Widget", fontSize = 12.5.sp)
+                        }
+                        Button(
+                            onClick = {
+                                val cleanT = noteTitle.trim().ifBlank { "Catatan Cepat" }
+                                val cleanB = noteBody.trim()
+                                scope.launch {
+                                    onSaveNote(editingNoteId, cleanT, cleanB, notePinned)
+                                    editingNoteId = null
+                                    noteTitle = ""
+                                    noteBody = ""
+                                    notePinned = true
+                                    Toast.makeText(context, "Catatan tersimpan ke widget!", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            enabled = noteTitle.isNotBlank() || noteBody.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFE5C787),
+                                contentColor = Color(0xFF111317)
+                            )
+                        ) {
+                            Text(
+                                if (editingNoteId != null) "Update" else "+ Simpan Catatan",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (notes.isEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "Belum ada catatan. Tulis satu di atas biar langsung tampil di laci Catatan widget.",
+                        modifier = Modifier.padding(16.dp),
+                        fontSize = 12.5.sp,
+                        color = Color(0xFF94A3B8)
+                    )
+                }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(notes, key = { it.id }) { note ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .clickable {
+                                    editingNoteId = note.id
+                                    noteTitle = note.title
+                                    noteBody = note.body
+                                    notePinned = note.isPinned
+                                }
                         ) {
-                            Checkbox(
-                                checked = item.isDone,
-                                onCheckedChange = { scope.launch { onToggle(item) } }
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = note.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(99.dp))
+                                                .background(
+                                                    if (note.isPinned) Color(0x33E5C787) else Color(0xFF1E2433)
+                                                )
+                                                .clickable { scope.launch { onTogglePinNote(note) } }
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    Icons.Default.PushPin,
+                                                    contentDescription = "Pin",
+                                                    tint = if (note.isPinned) Color(0xFFE5C787) else Color(0xFF94A3B8),
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                                Spacer(Modifier.width(3.dp))
+                                                Text(
+                                                    if (note.isPinned) "Dipin" else "Pin",
+                                                    fontSize = 10.sp,
+                                                    color = if (note.isPinned) Color(0xFFE5C787) else Color(0xFF94A3B8)
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { scope.launch { onDeleteNote(note) } },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Hapus catatan",
+                                                tint = Color(0xFFF87171),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (note.body.isNotBlank()) {
+                                    Text(
+                                        text = note.body,
+                                        fontSize = 12.5.sp,
+                                        color = Color(0xFFCBD5E1)
+                                    )
+                                }
                                 Text(
-                                    text = item.title,
-                                    fontSize = 14.sp,
-                                    textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None,
-                                    color = if (item.isDone) Color(0xFF94A3B8) else Color.White
-                                )
-                                Text(
-                                    text = String.format(Locale.US, "%02d:%02d", item.hour, item.minute),
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF94A3B8)
+                                    text = "${dateFmt.format(Date(note.updatedAtMillis))} · Ketuk kartu untuk edit",
+                                    fontSize = 10.sp,
+                                    color = Color(0xFF64748B)
                                 )
                             }
-                            IconButton(onClick = { scope.launch { onDelete(item) } }) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "Hapus",
-                                    tint = Color(0xFFF87171)
+                        }
+                    }
+                }
+            }
+        } else {
+            // Tasks Sub-Tab
+            OutlinedTextField(
+                value = taskTitle,
+                onValueChange = { taskTitle = it },
+                label = { Text("Judul tugas / pengingat") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        TimePickerDialog(context, { _, h, m ->
+                            hour = h
+                            minute = m
+                        }, hour, minute, true).show()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(String.format(Locale.US, "Jam: %02d:%02d", hour, minute))
+                }
+                Button(
+                    onClick = {
+                        val clean = taskTitle.trim()
+                        if (clean.isNotEmpty()) {
+                            scope.launch {
+                                onAddReminder(clean, hour, minute)
+                                taskTitle = ""
+                            }
+                        }
+                    },
+                    enabled = taskTitle.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFE5C787),
+                        contentColor = Color(0xFF111317)
+                    )
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Tambah", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (reminders.isEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "Belum ada tugas. Tambah satu biar muncul di laci Tugas widget.",
+                        modifier = Modifier.padding(16.dp),
+                        fontSize = 12.5.sp,
+                        color = Color(0xFF94A3B8)
+                    )
+                }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(reminders, key = { it.id }) { item ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = item.isDone,
+                                    onCheckedChange = { scope.launch { onToggleReminder(item) } }
                                 )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        fontSize = 14.sp,
+                                        textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                        color = if (item.isDone) Color(0xFF94A3B8) else Color.White
+                                    )
+                                    Text(
+                                        text = String.format(Locale.US, "%02d:%02d", item.hour, item.minute),
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF94A3B8)
+                                    )
+                                }
+                                IconButton(onClick = { scope.launch { onDeleteReminder(item) } }) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Hapus",
+                                        tint = Color(0xFFF87171)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1334,10 +2133,7 @@ private fun RemindersScreen(
 }
 
 @Composable
-private fun SpotifyHyperOsScreen(
-    mediaState: MediaPlaybackState,
-    palette: EditorialPalette
-) {
+private fun SpotifyHyperOsScreen(mediaState: MediaPlaybackState) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var hasNotifAccess by remember {
@@ -1366,11 +2162,11 @@ private fun SpotifyHyperOsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Spotify, Lirik & HyperOS", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        Text("Spotify, Lirik & HyperOS", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text(
             "Kontrol Spotify offline (MediaSession) + lirik otomatis LRCLIB dengan cache lokal.",
             fontSize = 12.sp,
-            color = Color(palette.mutedHex)
+            color = Color(0xFF94A3B8)
         )
 
         Card(
@@ -1378,7 +2174,7 @@ private fun SpotifyHyperOsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Lagu & Status Lirik", fontSize = 12.sp, color = Color(palette.mutedHex))
+                Text("Lagu & Status Lirik", fontSize = 12.sp, color = Color(0xFF94A3B8))
                 Text(
                     text = if (mediaState.isActive) mediaState.title else "Belum ada lagu terdeteksi",
                     fontSize = 16.sp,
@@ -1388,7 +2184,7 @@ private fun SpotifyHyperOsScreen(
                     Text(
                         "${mediaState.artist} · ${if (mediaState.isPlaying) "Playing" else "Paused"}",
                         fontSize = 12.sp,
-                        color = Color(palette.spotifyHex)
+                        color = Color(0xFF4ADE80)
                     )
                     val lyricStatus = when {
                         isFetchingLyrics -> "Mengambil & menyimpan cache lirik..."
@@ -1396,7 +2192,7 @@ private fun SpotifyHyperOsScreen(
                         cachedLyrics?.hasPlain == true -> "Lirik teks standar siap (tersimpan offline)"
                         else -> "Lirik belum ditemukan untuk lagu ini"
                     }
-                    Text(lyricStatus, fontSize = 11.5.sp, color = Color(palette.dotActiveHex))
+                    Text(lyricStatus, fontSize = 11.5.sp, color = Color(0xFFE5C787))
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1452,8 +2248,7 @@ private fun SpotifyHyperOsScreen(
                     title = "1. Notification Access",
                     subtitle = if (hasNotifAccess) "Aktif — siap baca lagu & kontrol Spotify" else "Belum aktif — ketuk untuk buka pengaturan",
                     badge = if (hasNotifAccess) "Aktif" else "Wajib",
-                    badgeColor = if (hasNotifAccess) Color(palette.spotifyHex) else Color(0xFFF59E0B),
-                    rowBg = Color(palette.rowBgHex),
+                    badgeColor = if (hasNotifAccess) Color(0xFF4ADE80) else Color(0xFFF59E0B),
                     onClick = {
                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     }
@@ -1462,8 +2257,7 @@ private fun SpotifyHyperOsScreen(
                     title = "2. Autostart & Baterai: Tanpa pembatasan",
                     subtitle = "Biar HyperOS gak matiin listener lagu, lirik, & alarm tugas",
                     badge = "Info Apl",
-                    badgeColor = Color(palette.dotActiveHex),
-                    rowBg = Color(palette.rowBgHex),
+                    badgeColor = Color(0xFFE5C787),
                     onClick = {
                         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                             data = Uri.fromParts("package", context.packageName, null)
@@ -1484,10 +2278,10 @@ private fun SpotifyHyperOsScreen(
                             LyricsRepository.getOrFetch(context, mediaState.title, mediaState.artist)
                         }
                         isFetchingLyrics = false
-                        MomentBoxWidgetProvider.triggerUpdate(context)
+                        MomentBoxWidgetProvider.requestDirectUpdate(context)
                     }
                 } else {
-                    MomentBoxWidgetProvider.triggerUpdate(context)
+                    MomentBoxWidgetProvider.requestDirectUpdate(context)
                 }
             },
             modifier = Modifier.fillMaxWidth()
@@ -1505,14 +2299,13 @@ private fun SettingRow(
     subtitle: String,
     badge: String,
     badgeColor: Color,
-    rowBg: Color,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(rowBg)
+            .background(Color(0xFF1A202D))
             .clickable(onClick = onClick)
             .padding(12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,

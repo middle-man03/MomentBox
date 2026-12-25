@@ -16,9 +16,12 @@ import android.widget.RemoteViews
 import com.momentbox.app.MainActivity
 import com.momentbox.app.MomentBoxApp
 import com.momentbox.app.R
+import com.momentbox.app.data.DrawerTab
 import com.momentbox.app.data.EditorialPalette
+import com.momentbox.app.data.NoteEntity
 import com.momentbox.app.data.QuoteAlign
 import com.momentbox.app.data.ReminderEntity
+import com.momentbox.app.data.ThemeArchetype
 import com.momentbox.app.data.WidgetPreferences
 import com.momentbox.app.media.LyricsRepository
 import com.momentbox.app.media.MediaNotificationListener
@@ -131,6 +134,28 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                     }
                 }
             }
+            ACTION_SWITCH_DRAWER_TASKS -> {
+                val pendingResult = goAsync()
+                widgetScope.launch {
+                    try {
+                        WidgetPreferences(appCtx).setDrawerTab(DrawerTab.TASKS)
+                        performSerializedUpdate(appCtx)
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
+            }
+            ACTION_SWITCH_DRAWER_NOTES -> {
+                val pendingResult = goAsync()
+                widgetScope.launch {
+                    try {
+                        WidgetPreferences(appCtx).setDrawerTab(DrawerTab.NOTES)
+                        performSerializedUpdate(appCtx)
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
+            }
             ACTION_TOGGLE_TASK, ACTION_COMPLETE_REMINDER -> {
                 val reminderId = intent.getLongExtra(EXTRA_REMINDER_ID, -1L)
                 val pendingResult = goAsync()
@@ -193,19 +218,19 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
         const val ACTION_PREV_PHOTO = "com.momentbox.app.ACTION_PREV_PHOTO"
         const val ACTION_NEXT_PHOTO = "com.momentbox.app.ACTION_NEXT_PHOTO"
         const val ACTION_TOGGLE_DRAWER = "com.momentbox.app.ACTION_TOGGLE_DRAWER"
+        const val ACTION_SWITCH_DRAWER_TASKS = "com.momentbox.app.ACTION_SWITCH_DRAWER_TASKS"
+        const val ACTION_SWITCH_DRAWER_NOTES = "com.momentbox.app.ACTION_SWITCH_DRAWER_NOTES"
         const val ACTION_TOGGLE_TASK = "com.momentbox.app.ACTION_TOGGLE_TASK"
         const val ACTION_COMPLETE_REMINDER = "com.momentbox.app.ACTION_COMPLETE_REMINDER"
         const val ACTION_OPEN_SPOTIFY = "com.momentbox.app.ACTION_OPEN_SPOTIFY"
         const val ACTION_REFRESH_WIDGET = "com.momentbox.app.ACTION_REFRESH_WIDGET"
         private const val EXTRA_REMINDER_ID = "extra_reminder_id"
 
+        private val ROMANS = arrayOf("I", "II", "III", "IV", "V", "VI", "VII", "VIII")
+
         private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val updateMutex = Mutex()
 
-        /**
-         * Updates all placed widgets directly in-process (bypassing HyperOS background broadcast
-         * queue delays) and serializes every AppWidgetManager transaction via updateMutex.
-         */
         fun requestDirectUpdate(context: Context) {
             val appCtx = context.applicationContext
             widgetScope.launch {
@@ -225,6 +250,14 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        private fun layoutForArchetype(archetype: ThemeArchetype): Int = when (archetype) {
+            ThemeArchetype.EDITORIAL -> R.layout.widget_moment_box
+            ThemeArchetype.MASTHEAD -> R.layout.widget_theme_masthead
+            ThemeArchetype.VINYL_SPLIT -> R.layout.widget_theme_vinyl
+            ThemeArchetype.SMOKE_GLASS -> R.layout.widget_theme_glass
+            ThemeArchetype.BENTO_MODULAR -> R.layout.widget_theme_bento
+        }
+
         private suspend fun performSerializedUpdate(context: Context) {
             updateMutex.withLock {
                 try {
@@ -239,7 +272,6 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                     val config = prefs.getConfig()
                     val palette = config.palette
 
-                    // Always prefer live MediaSessionManager state so track changes are never stale!
                     val liveMedia = MediaNotificationListener.readLiveMediaState(context)
                     val media = if (liveMedia != null) {
                         val stored = prefs.getMediaState()
@@ -256,9 +288,12 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                     }
 
                     val app = context.applicationContext as MomentBoxApp
-                    val dao = app.database.reminderDao()
-                    val pendingCount = dao.countPending()
-                    val drawerTasks = dao.getDrawerTasks(limit = 3)
+                    val reminderDao = app.database.reminderDao()
+                    val noteDao = app.database.noteDao()
+                    val pendingTasksCount = reminderDao.countPending()
+                    val notesCount = noteDao.countAll()
+                    val drawerTasks = reminderDao.getDrawerTasks(limit = 3)
+                    val drawerNotes = noteDao.getDrawerNotes(limit = 2)
 
                     val photoFiles = PhotoProcessor.resolvePhotoFiles(context, config)
                     val totalPhotos = photoFiles.size
@@ -266,14 +301,18 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         config.activePhotoIndex.coerceIn(0, totalPhotos - 1)
                     } else 0
 
-                    // Fast in-memory cached 284KB RGB_565 bitmap — ALWAYS attached so HyperOS never blanks the photo!
-                    val photoBitmap = PhotoProcessor.renderEditorialPhoto(context, config)
-                    val dotsBitmap = if (totalPhotos >= 2) {
-                        PhotoProcessor.renderDotsStrip(totalPhotos, activePhotoIdx, palette.dotActiveHex)
+                    // Full 1280px 32-bit ARGB_8888 HD photo delivered via FileProvider content:// URI!
+                    val hdPhotoUri = PhotoProcessor.renderWidgetPhotoUri(context, config)
+                    val fallbackBitmap = if (hdPhotoUri == null) {
+                        PhotoProcessor.renderEditorialPhoto(context, config, width = 480, height = 254)
                     } else null
 
-                    // CRITICAL: Never block widget updates on network! Read local cache only (<1ms),
-                    // and kick off background LRCLIB fetch if missing.
+                    val squareDots = palette == EditorialPalette.NOTHING || palette == EditorialPalette.TE_PAPER
+                    val dotsBitmap = if (totalPhotos >= 2) {
+                        PhotoProcessor.renderDotsStrip(totalPhotos, activePhotoIdx, palette.dotActiveHex, square = squareDots)
+                    } else null
+
+                    // Read cached lyrics (<1ms, non-blocking) and kick off background LRCLIB fetch if needed
                     val cachedLyrics = if (media.isActive && config.lyricsEnabled) {
                         val local = LyricsRepository.getCachedOnly(context, media.title, media.artist)
                         if (local == null) {
@@ -296,12 +335,9 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         lyricsEnabled = config.lyricsEnabled
                     )
 
-                    val cardBgRes = cardDrawableFor(palette)
-                    val pillBgRes = pillDrawableFor(palette)
-                    val rowBgRes = rowDrawableFor(palette)
-                    val priBtnBgRes = primaryBtnDrawableFor(palette)
-                    val secBtnBgRes = secondaryBtnDrawableFor(palette)
+                    val layoutResId = layoutForArchetype(palette.archetype)
                     val spotifyOpenPending = buildSpotifyActivityPendingIntent(context)
+                    val counterStr = String.format(Locale.US, "%02d/%02d", activePhotoIdx + 1, totalPhotos.coerceAtLeast(1))
 
                     for (widgetId in appWidgetIds) {
                         val options = manager.getAppWidgetOptions(widgetId)
@@ -309,23 +345,64 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         val isTallWidget = minHeightDp >= 285
                         val maxVisibleTasks = if (!isTallWidget && minHeightDp in 1..185) 2 else 3
 
-                        val views = RemoteViews(context.packageName, R.layout.widget_moment_box)
+                        val views = RemoteViews(context.packageName, layoutResId)
 
-                        // 1. Card & Theme Styling
-                        views.setInt(R.id.widget_card_container, "setBackgroundResource", cardBgRes)
-                        views.setInt(R.id.widget_bottom_drawer_card, "setBackgroundResource", cardBgRes)
+                        // 1. Card & Archetype Structural Styling
+                        views.setInt(R.id.widget_card_container, "setBackgroundResource", palette.cardRes)
+                        views.setInt(R.id.widget_bottom_drawer_card, "setBackgroundResource", palette.cardRes)
                         views.setInt(R.id.widget_caption_divider, "setBackgroundColor", palette.dividerHex)
 
-                        // 2. Slim Top Header Quote Strip (Zero Overlap on Photo)
+                        if (palette.archetype == ThemeArchetype.BENTO_MODULAR) {
+                            views.setInt(R.id.widget_bento_left_pod, "setBackgroundResource", palette.cardRes)
+                            views.setInt(R.id.widget_secondary_pod, "setBackgroundResource", palette.card2Res)
+                        } else if (palette.archetype == ThemeArchetype.SMOKE_GLASS) {
+                            views.setInt(R.id.widget_secondary_pod, "setBackgroundResource", palette.card2Res)
+                        } else if (
+                            palette == EditorialPalette.GALLERY ||
+                            palette == EditorialPalette.LOUVRE_MAT ||
+                            palette == EditorialPalette.BRAUN ||
+                            palette == EditorialPalette.RAMS_SNOW
+                        ) {
+                            views.setInt(R.id.widget_secondary_pod, "setBackgroundResource", palette.card2Res)
+                            views.setViewPadding(R.id.widget_secondary_pod, 10, 10, 10, 10)
+                        } else if (palette.archetype != ThemeArchetype.VINYL_SPLIT) {
+                            views.setInt(R.id.widget_secondary_pod, "setBackgroundResource", 0)
+                            views.setViewPadding(R.id.widget_secondary_pod, 0, 0, 0, 0)
+                        }
+
+                        // Masthead Tag & Masthead Divider (for Leica / Gallery / Nothing / Kinfolk / Braun / Vinyl)
+                        bindMasthead(views, palette, activePhotoIdx, totalPhotos)
+
+                        // Braun Hi-Fi Live Track Progress Bar (09 & 19)
+                        val showHiFiBar = palette == EditorialPalette.BRAUN || palette == EditorialPalette.RAMS_SNOW
+                        if (showHiFiBar) {
+                            val pct = if (media.isActive) media.progressPercent().coerceAtLeast(8) else 0
+                            if (palette.isLight) {
+                                views.setViewVisibility(R.id.widget_hifi_progress_light, View.VISIBLE)
+                                views.setViewVisibility(R.id.widget_hifi_progress_dark, View.GONE)
+                                views.setProgressBar(R.id.widget_hifi_progress_light, 100, pct, false)
+                            } else {
+                                views.setViewVisibility(R.id.widget_hifi_progress_dark, View.VISIBLE)
+                                views.setViewVisibility(R.id.widget_hifi_progress_light, View.GONE)
+                                views.setProgressBar(R.id.widget_hifi_progress_dark, 100, pct, false)
+                            }
+                        } else {
+                            views.setViewVisibility(R.id.widget_hifi_progress_dark, View.GONE)
+                            views.setViewVisibility(R.id.widget_hifi_progress_light, View.GONE)
+                        }
+
+                        // 2. Quote Strip (Zero Overlap on Photo)
                         val cleanQuote = config.quote.trim()
                         if (cleanQuote.isEmpty()) {
                             views.setViewVisibility(R.id.widget_quote_text, View.GONE)
                         } else {
                             views.setViewVisibility(R.id.widget_quote_text, View.VISIBLE)
-                            val formattedQuote = if (
-                                (cleanQuote.startsWith("“") && cleanQuote.endsWith("”")) ||
-                                (cleanQuote.startsWith("\"") && cleanQuote.endsWith("\""))
-                            ) cleanQuote else "“$cleanQuote”"
+                            val rawNoQuotes = cleanQuote.removePrefix("“").removeSuffix("”").removeSurrounding("\"")
+                            val formattedQuote = if (palette == EditorialPalette.NOTHING || palette == EditorialPalette.TE_PAPER) {
+                                rawNoQuotes
+                            } else {
+                                "“$rawNoQuotes”"
+                            }
                             views.setTextViewText(R.id.widget_quote_text, formattedQuote)
                             views.setTextColor(R.id.widget_quote_text, palette.textHex)
                             val gravity = when (config.quoteAlign) {
@@ -337,22 +414,40 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         }
                         views.setOnClickPendingIntent(
                             R.id.widget_quote_text,
-                            openAppPendingIntent(context, tab = 0, reqOffset = 10 + widgetId)
+                            openAppPendingIntent(context, tab = 0, subTab = null, reqOffset = 10 + widgetId)
                         )
 
-                        // 3. Photo & Multi-Photo Slide Controls
-                        views.setImageViewBitmap(R.id.widget_bg_image, photoBitmap)
+                        // 3. 1.5K HD Photo Attachment + Rounded Clip Outline
+                        if (palette.archetype != ThemeArchetype.VINYL_SPLIT) {
+                            views.setInt(R.id.widget_bg_image, "setBackgroundResource", palette.photoClipRes)
+                        }
+                        if (hdPhotoUri != null) {
+                            views.setImageViewUri(R.id.widget_bg_image, hdPhotoUri)
+                        } else if (fallbackBitmap != null) {
+                            views.setImageViewBitmap(R.id.widget_bg_image, fallbackBitmap)
+                        }
                         views.setOnClickPendingIntent(
                             R.id.widget_bg_image,
-                            openAppPendingIntent(context, tab = 0, reqOffset = 20 + widgetId)
+                            openAppPendingIntent(context, tab = 0, subTab = null, reqOffset = 20 + widgetId)
                         )
 
                         if (totalPhotos >= 2) {
-                            views.setViewVisibility(R.id.widget_photo_counter, View.VISIBLE)
-                            views.setTextViewText(
+                            val showCornerCounter = palette.archetype != ThemeArchetype.VINYL_SPLIT &&
+                                palette != EditorialPalette.NOTHING &&
+                                palette != EditorialPalette.TE_PAPER
+                            views.setViewVisibility(
                                 R.id.widget_photo_counter,
-                                String.format(Locale.US, "%02d/%02d", activePhotoIdx + 1, totalPhotos)
+                                if (showCornerCounter) View.VISIBLE else View.GONE
                             )
+                            val counterDisplay = if (palette == EditorialPalette.GALLERY || palette == EditorialPalette.LOUVRE_MAT) {
+                                "PLATE ${ROMANS.getOrElse(activePhotoIdx) { "${activePhotoIdx + 1}" }}"
+                            } else {
+                                counterStr
+                            }
+                            views.setTextViewText(R.id.widget_photo_counter, counterDisplay)
+                            if (palette.archetype == ThemeArchetype.SMOKE_GLASS) {
+                                views.setTextColor(R.id.widget_photo_counter, palette.mutedHex)
+                            }
                             views.setViewVisibility(R.id.widget_btn_prev_photo, View.VISIBLE)
                             views.setViewVisibility(R.id.widget_btn_next_photo, View.VISIBLE)
                             views.setOnClickPendingIntent(
@@ -374,12 +469,21 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                             views.setViewVisibility(R.id.widget_photo_dots, View.GONE)
                         }
 
-                        // Adaptive Task Drawer (collision-free across 4x2, 4x3, 4x4)
+                        // 4. Adaptive Dual-Tab (Tugas | Catatan) Drawer Visibility
                         when {
                             !config.drawerOpen -> {
                                 views.setViewVisibility(R.id.widget_photo_container, View.VISIBLE)
+                                if (palette.archetype != ThemeArchetype.VINYL_SPLIT &&
+                                    palette.archetype != ThemeArchetype.BENTO_MODULAR &&
+                                    palette.archetype != ThemeArchetype.SMOKE_GLASS
+                                ) {
+                                    views.setViewVisibility(R.id.widget_secondary_pod, View.VISIBLE)
+                                }
                                 views.setViewVisibility(R.id.widget_inline_drawer, View.GONE)
                                 views.setViewVisibility(R.id.widget_bottom_drawer_card, View.GONE)
+                                if (palette.archetype == ThemeArchetype.VINYL_SPLIT) {
+                                    views.setViewVisibility(R.id.widget_lyric_text, View.VISIBLE)
+                                }
                             }
                             isTallWidget -> {
                                 views.setViewVisibility(R.id.widget_photo_container, View.VISIBLE)
@@ -389,49 +493,79 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                                     context = context,
                                     views = views,
                                     widgetId = widgetId,
+                                    activeTab = config.drawerTab,
+                                    pendingTasksCount = pendingTasksCount,
+                                    notesCount = notesCount,
                                     tasks = drawerTasks.take(3),
+                                    notes = drawerNotes.take(2),
                                     palette = palette,
-                                    rowBgRes = rowBgRes,
                                     isInline = false
                                 )
                             }
                             else -> {
-                                views.setViewVisibility(R.id.widget_photo_container, View.GONE)
+                                if (palette.archetype == ThemeArchetype.VINYL_SPLIT) {
+                                    views.setViewVisibility(R.id.widget_photo_container, View.VISIBLE)
+                                    views.setViewVisibility(R.id.widget_lyric_text, View.GONE)
+                                } else {
+                                    views.setViewVisibility(R.id.widget_photo_container, View.GONE)
+                                    if (palette.archetype != ThemeArchetype.BENTO_MODULAR &&
+                                        palette.archetype != ThemeArchetype.SMOKE_GLASS
+                                    ) {
+                                        views.setViewVisibility(R.id.widget_secondary_pod, View.GONE)
+                                    }
+                                }
                                 views.setViewVisibility(R.id.widget_inline_drawer, View.VISIBLE)
                                 views.setViewVisibility(R.id.widget_bottom_drawer_card, View.GONE)
+                                if (palette.archetype == ThemeArchetype.SMOKE_GLASS) {
+                                    views.setInt(R.id.widget_inline_drawer, "setBackgroundResource", palette.cardRes)
+                                    views.setViewPadding(R.id.widget_inline_drawer, 18, 14, 18, 14)
+                                }
                                 bindDrawerSection(
                                     context = context,
                                     views = views,
                                     widgetId = widgetId,
+                                    activeTab = config.drawerTab,
+                                    pendingTasksCount = pendingTasksCount,
+                                    notesCount = notesCount,
                                     tasks = drawerTasks.take(maxVisibleTasks),
+                                    notes = drawerNotes.take(if (maxVisibleTasks == 2) 1 else 2),
                                     palette = palette,
-                                    rowBgRes = rowBgRes,
                                     isInline = true
                                 )
                             }
                         }
 
-                        // 4. Word-by-Word Lyrics + Task Pill Toggle
+                        // 5. Word-by-Word Lyrics + Tasks/Notes Toggle Pill
                         views.setTextViewText(R.id.widget_lyric_text, lyricSpannable)
                         views.setOnClickPendingIntent(
                             R.id.widget_lyric_text,
-                            openAppPendingIntent(context, tab = 2, reqOffset = 30 + widgetId)
+                            openAppPendingIntent(context, tab = 2, subTab = null, reqOffset = 30 + widgetId)
                         )
 
                         val arrow = if (config.drawerOpen) "▴" else "▾"
-                        views.setTextViewText(R.id.widget_btn_drawer_pill, "$pendingCount Tugas $arrow")
+                        val pillLabel = if (palette.archetype == ThemeArchetype.EDITORIAL) {
+                            "$pendingTasksCount Tugas · $notesCount Note $arrow"
+                        } else {
+                            "${pendingTasksCount}✓ · ${notesCount}✎ $arrow"
+                        }
+                        views.setTextViewText(R.id.widget_btn_drawer_pill, pillLabel)
                         views.setTextColor(R.id.widget_btn_drawer_pill, palette.pillTextHex)
-                        views.setInt(R.id.widget_btn_drawer_pill, "setBackgroundResource", pillBgRes)
+                        views.setInt(R.id.widget_btn_drawer_pill, "setBackgroundResource", palette.pillRes)
                         views.setOnClickPendingIntent(
                             R.id.widget_btn_drawer_pill,
                             actionBroadcast(context, ACTION_TOGGLE_DRAWER, 1300 + widgetId)
                         )
 
-                        // 5. Spotify Row: Status Dot + Track Label + Prev / Play-Pause / Next
+                        // 6. Spotify Row: Status Dot + Track Label + Prev / Play-Pause / Next
                         if (media.isActive) {
                             views.setTextColor(R.id.widget_spotify_dot, palette.spotifyHex)
+                            val sep = when (palette) {
+                                EditorialPalette.NOTHING, EditorialPalette.TE_PAPER -> " // "
+                                EditorialPalette.LEICA, EditorialPalette.LEICA_SILVER -> " — "
+                                else -> " · "
+                            }
                             val trackLine = if (media.artist.isNotBlank()) {
-                                "${media.title} · ${media.artist}"
+                                "${media.title}$sep${media.artist}"
                             } else {
                                 media.title
                             }
@@ -443,14 +577,14 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         views.setTextColor(R.id.widget_track_label, palette.mutedHex)
                         views.setOnClickPendingIntent(R.id.widget_spotify_open_area, spotifyOpenPending)
 
-                        views.setInt(R.id.widget_btn_prev, "setBackgroundResource", secBtnBgRes)
+                        views.setInt(R.id.widget_btn_prev, "setBackgroundResource", palette.secBtnRes)
                         views.setInt(R.id.widget_btn_prev, "setColorFilter", palette.btnSecTextHex)
                         views.setOnClickPendingIntent(
                             R.id.widget_btn_prev,
                             actionBroadcast(context, ACTION_PREV_TRACK, 1500 + widgetId)
                         )
 
-                        views.setInt(R.id.widget_btn_play, "setBackgroundResource", priBtnBgRes)
+                        views.setInt(R.id.widget_btn_play, "setBackgroundResource", palette.priBtnRes)
                         views.setImageViewResource(
                             R.id.widget_btn_play,
                             if (media.isActive && media.isPlaying) R.drawable.ic_pause else R.drawable.ic_play
@@ -461,7 +595,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                             actionBroadcast(context, ACTION_TOGGLE_PLAY, 1600 + widgetId)
                         )
 
-                        views.setInt(R.id.widget_btn_next, "setBackgroundResource", secBtnBgRes)
+                        views.setInt(R.id.widget_btn_next, "setBackgroundResource", palette.secBtnRes)
                         views.setInt(R.id.widget_btn_next, "setColorFilter", palette.btnSecTextHex)
                         views.setOnClickPendingIntent(
                             R.id.widget_btn_next,
@@ -471,8 +605,45 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         manager.updateAppWidget(widgetId, views)
                     }
                 } catch (_: Exception) {
-                    // Never allow an unexpected IPC hiccup to crash the process
                 }
+            }
+        }
+
+        private fun bindMasthead(
+            views: RemoteViews,
+            palette: EditorialPalette,
+            activePhotoIdx: Int,
+            totalPhotos: Int
+        ) {
+            val idx1 = activePhotoIdx + 1
+            val counter = String.format(Locale.US, "%02d/%02d", idx1, totalPhotos.coerceAtLeast(1))
+            val tagText: String? = when (palette) {
+                EditorialPalette.LEICA -> "400TX · 0${idx1}A"
+                EditorialPalette.LEICA_SILVER -> "● M6 · 0${idx1}A"
+                EditorialPalette.VINYL -> "SIDE A"
+                EditorialPalette.IVORY_VINYL -> "LP · SIDE A"
+                EditorialPalette.GALLERY, EditorialPalette.LOUVRE_MAT ->
+                    "PLATE ${ROMANS.getOrElse(activePhotoIdx) { "$idx1" }}"
+                EditorialPalette.NOTHING, EditorialPalette.TE_PAPER -> "[$counter]"
+                EditorialPalette.KINFOLK, EditorialPalette.KINFOLK_CREAM -> "ISSUE 0$idx1"
+                EditorialPalette.BRAUN -> "● MB-09"
+                EditorialPalette.RAMS_SNOW -> "● SK-19"
+                else -> null
+            }
+
+            if (tagText != null) {
+                views.setViewVisibility(R.id.widget_masthead_tag, View.VISIBLE)
+                views.setTextViewText(R.id.widget_masthead_tag, tagText)
+                views.setTextColor(R.id.widget_masthead_tag, palette.dotActiveHex)
+            } else {
+                views.setViewVisibility(R.id.widget_masthead_tag, View.GONE)
+            }
+
+            if (palette.archetype == ThemeArchetype.MASTHEAD) {
+                views.setViewVisibility(R.id.widget_masthead_divider, View.VISIBLE)
+                views.setInt(R.id.widget_masthead_divider, "setBackgroundColor", palette.dividerHex)
+            } else {
+                views.setViewVisibility(R.id.widget_masthead_divider, View.GONE)
             }
         }
 
@@ -480,16 +651,20 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
             context: Context,
             views: RemoteViews,
             widgetId: Int,
+            activeTab: DrawerTab,
+            pendingTasksCount: Int,
+            notesCount: Int,
             tasks: List<ReminderEntity>,
+            notes: List<NoteEntity>,
             palette: EditorialPalette,
-            rowBgRes: Int,
             isInline: Boolean
         ) {
-            val titleId = if (isInline) R.id.widget_inline_drawer_title else R.id.widget_bottom_drawer_title
+            val tabTasksId = if (isInline) R.id.widget_inline_tab_tasks else R.id.widget_bottom_tab_tasks
+            val tabNotesId = if (isInline) R.id.widget_inline_tab_notes else R.id.widget_bottom_tab_notes
             val addBtnId = if (isInline) R.id.widget_inline_add_btn else R.id.widget_bottom_add_btn
             val emptyId = if (isInline) R.id.widget_inline_empty else R.id.widget_bottom_empty
 
-            val rowIds = if (isInline) {
+            val taskRowIds = if (isInline) {
                 intArrayOf(R.id.widget_inline_task_1, R.id.widget_inline_task_2, R.id.widget_inline_task_3)
             } else {
                 intArrayOf(R.id.widget_bottom_task_1, R.id.widget_bottom_task_2, R.id.widget_bottom_task_3)
@@ -499,78 +674,172 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
             } else {
                 intArrayOf(R.id.widget_bottom_task_1_check, R.id.widget_bottom_task_2_check, R.id.widget_bottom_task_3_check)
             }
-            val textIds = if (isInline) {
+            val taskTitleIds = if (isInline) {
                 intArrayOf(R.id.widget_inline_task_1_title, R.id.widget_inline_task_2_title, R.id.widget_inline_task_3_title)
             } else {
                 intArrayOf(R.id.widget_bottom_task_1_title, R.id.widget_bottom_task_2_title, R.id.widget_bottom_task_3_title)
             }
-            val timeIds = if (isInline) {
+            val taskTimeIds = if (isInline) {
                 intArrayOf(R.id.widget_inline_task_1_time, R.id.widget_inline_task_2_time, R.id.widget_inline_task_3_time)
             } else {
                 intArrayOf(R.id.widget_bottom_task_1_time, R.id.widget_bottom_task_2_time, R.id.widget_bottom_task_3_time)
             }
 
-            views.setTextColor(titleId, palette.mutedHex)
-            views.setTextColor(addBtnId, palette.dotActiveHex)
-            views.setOnClickPendingIntent(
-                addBtnId,
-                openAppPendingIntent(context, tab = 1, reqOffset = 1800 + widgetId)
-            )
-
-            if (tasks.isEmpty()) {
-                views.setViewVisibility(emptyId, View.VISIBLE)
-                views.setTextColor(emptyId, palette.mutedHex)
-                views.setOnClickPendingIntent(
-                    emptyId,
-                    openAppPendingIntent(context, tab = 1, reqOffset = 1850 + widgetId)
-                )
-                for (rId in rowIds) views.setViewVisibility(rId, View.GONE)
-                return
+            val noteRowIds = if (isInline) {
+                intArrayOf(R.id.widget_inline_note_1, R.id.widget_inline_note_2)
+            } else {
+                intArrayOf(R.id.widget_bottom_note_1, R.id.widget_bottom_note_2)
+            }
+            val noteTitleIds = if (isInline) {
+                intArrayOf(R.id.widget_inline_note_1_title, R.id.widget_inline_note_2_title)
+            } else {
+                intArrayOf(R.id.widget_bottom_note_1_title, R.id.widget_bottom_note_2_title)
+            }
+            val noteMetaIds = if (isInline) {
+                intArrayOf(R.id.widget_inline_note_1_meta, R.id.widget_inline_note_2_meta)
+            } else {
+                intArrayOf(R.id.widget_bottom_note_1_meta, R.id.widget_bottom_note_2_meta)
+            }
+            val noteBodyIds = if (isInline) {
+                intArrayOf(R.id.widget_inline_note_1_body, R.id.widget_inline_note_2_body)
+            } else {
+                intArrayOf(R.id.widget_bottom_note_1_body, R.id.widget_bottom_note_2_body)
             }
 
-            views.setViewVisibility(emptyId, View.GONE)
-            for (slot in 0 until 3) {
-                val item = tasks.getOrNull(slot)
-                if (item == null) {
-                    views.setViewVisibility(rowIds[slot], View.GONE)
-                    continue
-                }
-                views.setViewVisibility(rowIds[slot], View.VISIBLE)
-                views.setInt(rowIds[slot], "setBackgroundResource", rowBgRes)
+            val isTasksTab = activeTab == DrawerTab.TASKS
 
-                views.setTextViewText(checkIds[slot], if (item.isDone) "✓" else "○")
-                views.setTextColor(checkIds[slot], if (item.isDone) palette.checkHex else palette.mutedHex)
+            // Tab buttons: [ ✓ Tugas (N) | ✎ Catatan (M) ] + Baru
+            views.setTextViewText(tabTasksId, "✓ Tugas ($pendingTasksCount)")
+            views.setInt(tabTasksId, "setBackgroundResource", if (isTasksTab) palette.tabActRes else palette.rowRes)
+            views.setTextColor(tabTasksId, if (isTasksTab) palette.tabActiveTextHex else palette.mutedHex)
+            views.setOnClickPendingIntent(
+                tabTasksId,
+                actionBroadcast(context, ACTION_SWITCH_DRAWER_TASKS, 1810 + widgetId + if (isInline) 0 else 50)
+            )
 
-                val titleCharSeq: CharSequence = if (item.isDone) {
-                    SpannableString(item.title).apply {
-                        setSpan(StrikethroughSpan(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                } else {
-                    item.title
-                }
-                views.setTextViewText(textIds[slot], titleCharSeq)
-                views.setTextColor(textIds[slot], if (item.isDone) palette.mutedHex else palette.textHex)
+            views.setTextViewText(tabNotesId, "✎ Catatan ($notesCount)")
+            views.setInt(tabNotesId, "setBackgroundResource", if (!isTasksTab) palette.tabActRes else palette.rowRes)
+            views.setTextColor(tabNotesId, if (!isTasksTab) palette.tabActiveTextHex else palette.mutedHex)
+            views.setOnClickPendingIntent(
+                tabNotesId,
+                actionBroadcast(context, ACTION_SWITCH_DRAWER_NOTES, 1820 + widgetId + if (isInline) 0 else 50)
+            )
 
-                views.setTextViewText(
-                    timeIds[slot],
-                    String.format(Locale.US, "%02d:%02d", item.hour, item.minute)
+            views.setInt(addBtnId, "setBackgroundResource", palette.rowRes)
+            views.setTextColor(addBtnId, palette.checkHex)
+            views.setOnClickPendingIntent(
+                addBtnId,
+                openAppPendingIntent(
+                    context,
+                    tab = 1,
+                    subTab = activeTab.id,
+                    reqOffset = 1830 + widgetId + (if (isTasksTab) 0 else 25)
                 )
-                views.setTextColor(timeIds[slot], palette.mutedHex)
+            )
 
-                val toggleIntent = Intent(context, MomentBoxWidgetProvider::class.java).apply {
-                    action = ACTION_TOGGLE_TASK
-                    putExtra(EXTRA_REMINDER_ID, item.id)
-                }
-                val reqCode = 2000 + (widgetId * 10) + slot + if (isInline) 0 else 5
-                views.setOnClickPendingIntent(
-                    rowIds[slot],
-                    PendingIntent.getBroadcast(
-                        context,
-                        reqCode,
-                        toggleIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            if (isTasksTab) {
+                for (nId in noteRowIds) views.setViewVisibility(nId, View.GONE)
+
+                if (tasks.isEmpty()) {
+                    views.setViewVisibility(emptyId, View.VISIBLE)
+                    views.setTextViewText(emptyId, "Belum ada tugas · Ketuk + Baru")
+                    views.setTextColor(emptyId, palette.mutedHex)
+                    views.setOnClickPendingIntent(
+                        emptyId,
+                        openAppPendingIntent(context, tab = 1, subTab = DrawerTab.TASKS.id, reqOffset = 1860 + widgetId)
                     )
-                )
+                    for (rId in taskRowIds) views.setViewVisibility(rId, View.GONE)
+                    return
+                }
+
+                views.setViewVisibility(emptyId, View.GONE)
+                for (slot in 0 until 3) {
+                    val item = tasks.getOrNull(slot)
+                    if (item == null) {
+                        views.setViewVisibility(taskRowIds[slot], View.GONE)
+                        continue
+                    }
+                    views.setViewVisibility(taskRowIds[slot], View.VISIBLE)
+                    views.setInt(taskRowIds[slot], "setBackgroundResource", palette.rowRes)
+
+                    views.setTextViewText(checkIds[slot], if (item.isDone) "✓" else "○")
+                    views.setTextColor(checkIds[slot], if (item.isDone) palette.checkHex else palette.mutedHex)
+
+                    val titleCharSeq: CharSequence = if (item.isDone) {
+                        SpannableString(item.title).apply {
+                            setSpan(StrikethroughSpan(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
+                    } else {
+                        item.title
+                    }
+                    views.setTextViewText(taskTitleIds[slot], titleCharSeq)
+                    views.setTextColor(taskTitleIds[slot], if (item.isDone) palette.mutedHex else palette.textHex)
+
+                    views.setTextViewText(
+                        taskTimeIds[slot],
+                        String.format(Locale.US, "%02d:%02d", item.hour, item.minute)
+                    )
+                    views.setTextColor(taskTimeIds[slot], palette.mutedHex)
+
+                    val toggleIntent = Intent(context, MomentBoxWidgetProvider::class.java).apply {
+                        action = ACTION_TOGGLE_TASK
+                        putExtra(EXTRA_REMINDER_ID, item.id)
+                    }
+                    val reqCode = 2000 + (widgetId * 10) + slot + if (isInline) 0 else 5
+                    views.setOnClickPendingIntent(
+                        taskRowIds[slot],
+                        PendingIntent.getBroadcast(
+                            context,
+                            reqCode,
+                            toggleIntent,
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                        )
+                    )
+                }
+            } else {
+                for (rId in taskRowIds) views.setViewVisibility(rId, View.GONE)
+
+                if (notes.isEmpty()) {
+                    views.setViewVisibility(emptyId, View.VISIBLE)
+                    views.setTextViewText(emptyId, "Belum ada catatan · Ketuk + Baru")
+                    views.setTextColor(emptyId, palette.mutedHex)
+                    views.setOnClickPendingIntent(
+                        emptyId,
+                        openAppPendingIntent(context, tab = 1, subTab = DrawerTab.NOTES.id, reqOffset = 1880 + widgetId)
+                    )
+                    for (nId in noteRowIds) views.setViewVisibility(nId, View.GONE)
+                    return
+                }
+
+                views.setViewVisibility(emptyId, View.GONE)
+                for (slot in 0 until 2) {
+                    val note = notes.getOrNull(slot)
+                    if (note == null) {
+                        views.setViewVisibility(noteRowIds[slot], View.GONE)
+                        continue
+                    }
+                    views.setViewVisibility(noteRowIds[slot], View.VISIBLE)
+                    views.setInt(noteRowIds[slot], "setBackgroundResource", palette.rowRes)
+
+                    views.setTextViewText(noteTitleIds[slot], "✎ ${note.title}")
+                    views.setTextColor(noteTitleIds[slot], palette.textHex)
+
+                    views.setTextViewText(noteMetaIds[slot], if (note.isPinned) "Dipin" else "")
+                    views.setTextColor(noteMetaIds[slot], palette.checkHex)
+
+                    views.setTextViewText(noteBodyIds[slot], note.body.ifBlank { note.title })
+                    views.setTextColor(noteBodyIds[slot], palette.mutedHex)
+
+                    views.setOnClickPendingIntent(
+                        noteRowIds[slot],
+                        openAppPendingIntent(
+                            context,
+                            tab = 1,
+                            subTab = DrawerTab.NOTES.id,
+                            reqOffset = 2200 + (widgetId * 10) + slot + if (isInline) 0 else 5
+                        )
+                    )
+                }
             }
         }
 
@@ -587,41 +856,6 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun cardDrawableFor(palette: EditorialPalette): Int = when (palette) {
-            EditorialPalette.NAVY -> R.drawable.bg_card_navy
-            EditorialPalette.FOREST -> R.drawable.bg_card_forest
-            EditorialPalette.SLATE -> R.drawable.bg_card_slate
-            EditorialPalette.ESPRESSO -> R.drawable.bg_card_espresso
-        }
-
-        private fun pillDrawableFor(palette: EditorialPalette): Int = when (palette) {
-            EditorialPalette.NAVY -> R.drawable.bg_pill_navy
-            EditorialPalette.FOREST -> R.drawable.bg_pill_forest
-            EditorialPalette.SLATE -> R.drawable.bg_pill_slate
-            EditorialPalette.ESPRESSO -> R.drawable.bg_pill_espresso
-        }
-
-        private fun rowDrawableFor(palette: EditorialPalette): Int = when (palette) {
-            EditorialPalette.NAVY -> R.drawable.bg_row_navy
-            EditorialPalette.FOREST -> R.drawable.bg_row_forest
-            EditorialPalette.SLATE -> R.drawable.bg_row_slate
-            EditorialPalette.ESPRESSO -> R.drawable.bg_row_espresso
-        }
-
-        private fun primaryBtnDrawableFor(palette: EditorialPalette): Int = when (palette) {
-            EditorialPalette.NAVY -> R.drawable.bg_btn_pri_navy
-            EditorialPalette.FOREST -> R.drawable.bg_btn_pri_forest
-            EditorialPalette.SLATE -> R.drawable.bg_btn_pri_slate
-            EditorialPalette.ESPRESSO -> R.drawable.bg_btn_pri_espresso
-        }
-
-        private fun secondaryBtnDrawableFor(palette: EditorialPalette): Int = when (palette) {
-            EditorialPalette.NAVY -> R.drawable.bg_btn_sec_navy
-            EditorialPalette.FOREST -> R.drawable.bg_btn_sec_forest
-            EditorialPalette.SLATE -> R.drawable.bg_btn_sec_slate
-            EditorialPalette.ESPRESSO -> R.drawable.bg_btn_sec_espresso
-        }
-
         private fun actionBroadcast(context: Context, action: String, reqCode: Int): PendingIntent {
             val intent = Intent(context, MomentBoxWidgetProvider::class.java).apply {
                 this.action = action
@@ -634,9 +868,17 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun openAppPendingIntent(context: Context, tab: Int, reqOffset: Int): PendingIntent {
+        private fun openAppPendingIntent(
+            context: Context,
+            tab: Int,
+            subTab: String?,
+            reqOffset: Int
+        ): PendingIntent {
             val intent = Intent(context, MainActivity::class.java).apply {
                 putExtra(MainActivity.EXTRA_OPEN_TAB, tab)
+                if (!subTab.isNullOrBlank()) {
+                    putExtra(MainActivity.EXTRA_OPEN_SUBTAB, subTab)
+                }
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             return PendingIntent.getActivity(
