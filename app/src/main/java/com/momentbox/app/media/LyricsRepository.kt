@@ -27,7 +27,9 @@ data class TrackLyrics(
     val trackKey: String,
     val syncedLines: List<LyricLine>,
     val plainLines: List<String>,
-    val notFoundOnline: Boolean = false
+    val notFoundOnline: Boolean = false,
+    val offsetMs: Long = 0L,
+    val versionIndex: Int = 0
 ) {
     val hasSynced: Boolean get() = syncedLines.isNotEmpty()
     val hasPlain: Boolean get() = plainLines.isNotEmpty()
@@ -86,10 +88,16 @@ object LyricsRepository {
     }
 
     /**
-     * Loads from memory/disk cache first; if missing, queries LRCLIB with duration matching and saves offline cache.
+     * Loads from memory/disk cache first; if missing, queries LRCLIB with duration & album matching and saves offline cache.
      * Must be called on Dispatchers.IO.
      */
-    fun getOrFetch(context: Context, title: String, artist: String, durationMs: Long = 0L): TrackLyrics? {
+    fun getOrFetch(
+        context: Context,
+        title: String,
+        artist: String,
+        durationMs: Long = 0L,
+        album: String = ""
+    ): TrackLyrics? {
         if (title.isBlank()) return null
         val key = buildTrackKey(title, artist, durationMs)
         getCachedOnly(context, title, artist, durationMs)?.let { return it }
@@ -98,7 +106,7 @@ object LyricsRepository {
             return getCachedOnly(context, title, artist, durationMs)
         }
         return try {
-            val fetched = fetchFromLrclib(key, title.trim(), artist.trim(), durationMs)
+            val fetched = fetchFromLrclib(key, title.trim(), artist.trim(), durationMs, album.trim())
             if (fetched == null) {
                 lastFailedAttemptMs[key] = System.currentTimeMillis()
                 return null
@@ -112,6 +120,77 @@ object LyricsRepository {
         } finally {
             inFlightKeys.remove(key)
         }
+    }
+
+    /**
+     * Adjusts per-song lyric timing offset (negative = slow down lyrics, positive = speed up lyrics)
+     * and persists it permanently in the offline cache for this track.
+     */
+    fun adjustTrackOffset(
+        context: Context,
+        title: String,
+        artist: String,
+        durationMs: Long,
+        deltaMs: Long
+    ): TrackLyrics? {
+        val current = getCachedOnly(context, title, artist, durationMs) ?: return null
+        val nextOffset = (current.offsetMs + deltaMs).coerceIn(-30_000L, 30_000L)
+        val updated = current.copy(offsetMs = nextOffset)
+        memoryCache[updated.trackKey] = updated
+        if (updated.hasSynced || updated.hasPlain) {
+            writeToDisk(context, updated.trackKey, updated)
+        }
+        return updated
+    }
+
+    fun resetTrackOffset(
+        context: Context,
+        title: String,
+        artist: String,
+        durationMs: Long
+    ): TrackLyrics? {
+        val current = getCachedOnly(context, title, artist, durationMs) ?: return null
+        val updated = current.copy(offsetMs = 0L)
+        memoryCache[updated.trackKey] = updated
+        if (updated.hasSynced || updated.hasPlain) {
+            writeToDisk(context, updated.trackKey, updated)
+        }
+        return updated
+    }
+
+    /**
+     * Fetches alternative synced LRC timing versions from LRCLIB (deduplicated by first-line timestamp)
+     * and cycles to the next distinct version, saving it permanently for this track.
+     * Returns Pair(selectedLyrics, totalDistinctVersions).
+     */
+    fun fetchAlternativeVersion(
+        context: Context,
+        title: String,
+        artist: String,
+        durationMs: Long = 0L,
+        album: String = ""
+    ): Pair<TrackLyrics?, Int> {
+        if (title.isBlank()) return null to 0
+        val key = buildTrackKey(title, artist, durationMs)
+        val current = getCachedOnly(context, title, artist, durationMs)
+        val candidates = searchDistinctSyncedVersions(key, title.trim(), artist.trim(), durationMs, album.trim())
+        if (candidates.isEmpty()) return current to 0
+
+        val currentFirstBucket = current?.syncedLines?.firstOrNull()?.timeMs?.div(500L)
+        val currentIdx = if (currentFirstBucket != null) {
+            candidates.indexOfFirst { it.syncedLines.firstOrNull()?.timeMs?.div(500L) == currentFirstBucket }
+        } else {
+            -1
+        }
+        val nextIdx = if (currentIdx >= 0) {
+            (currentIdx + 1) % candidates.size
+        } else {
+            ((current?.versionIndex ?: -1) + 1) % candidates.size
+        }
+        val chosen = candidates[nextIdx].copy(offsetMs = 0L, versionIndex = nextIdx)
+        memoryCache[key] = chosen
+        writeToDisk(context, key, chosen)
+        return chosen to candidates.size
     }
 
     private data class SyncedCursor(
@@ -151,7 +230,7 @@ object LyricsRepository {
 
     /**
      * Compact render key representing the exact visible lyric state at the current playback position.
-     * Changes ONLY when the displayed line, highlighted word, or track status actually changes.
+     * Changes ONLY when the displayed line, highlighted word, offset, or track status actually changes.
      */
     fun computeRenderSignature(
         media: MediaPlaybackState,
@@ -165,22 +244,24 @@ object LyricsRepository {
         if (!media.isActive || media.title.isBlank()) return "idle$barSuffix"
         if (lyrics == null) return "loading|$trackKey|${media.isPlaying}$barSuffix"
         if (lyrics.hasSynced) {
-            val cursor = resolveSyncedCursor(lyrics.syncedLines, media.currentPositionMs())
-            return "s|$trackKey|${cursor.lineIndex}|${cursor.activeWordIndex}|${media.isPlaying}$barSuffix"
+            val adjustedPosMs = (media.currentPositionMs() + lyrics.offsetMs).coerceAtLeast(0L)
+            val cursor = resolveSyncedCursor(lyrics.syncedLines, adjustedPosMs)
+            return "s|$trackKey|v${lyrics.versionIndex}|o${lyrics.offsetMs}|${cursor.lineIndex}|${cursor.activeWordIndex}|${media.isPlaying}$barSuffix"
         }
         if (lyrics.hasPlain) {
             val plain = lyrics.plainLines
             val idx = if (media.durationMs > 0L) {
-                val ratio = (media.currentPositionMs().toFloat() / media.durationMs.toFloat()).coerceIn(0f, 0.999f)
+                val adjustedPosMs = (media.currentPositionMs() + lyrics.offsetMs).coerceAtLeast(0L)
+                val ratio = (adjustedPosMs.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 0.999f)
                 (ratio * plain.size).toInt().coerceIn(0, plain.lastIndex)
             } else 0
-            return "p|$trackKey|$idx|${media.isPlaying}$barSuffix"
+            return "p|$trackKey|o${lyrics.offsetMs}|$idx|${media.isPlaying}$barSuffix"
         }
         return "none|$trackKey|${media.isPlaying}$barSuffix"
     }
 
     /**
-     * Renders the current lyric line with Word-by-Word ("Kata per Kata") synced to exact LRC timestamps.
+     * Renders the current lyric line with Word-by-Word ("Kata per Kata") synced to exact LRC timestamps + per-track offset.
      */
     fun buildWidgetLyricSpannable(
         media: MediaPlaybackState,
@@ -207,7 +288,8 @@ object LyricsRepository {
         }
 
         if (lyrics.hasSynced) {
-            val cursor = resolveSyncedCursor(lyrics.syncedLines, media.currentPositionMs())
+            val adjustedPosMs = (media.currentPositionMs() + lyrics.offsetMs).coerceAtLeast(0L)
+            val cursor = resolveSyncedCursor(lyrics.syncedLines, adjustedPosMs)
             val words = cursor.words
             if (words.isEmpty()) {
                 return colorizeSingle("♪  ·  ·", mutedColor, italic = false)
@@ -237,7 +319,8 @@ object LyricsRepository {
         if (lyrics.hasPlain) {
             val plain = lyrics.plainLines
             val idx = if (media.durationMs > 0L) {
-                val ratio = (media.currentPositionMs().toFloat() / media.durationMs.toFloat()).coerceIn(0f, 0.999f)
+                val adjustedPosMs = (media.currentPositionMs() + lyrics.offsetMs).coerceAtLeast(0L)
+                val ratio = (adjustedPosMs.toFloat() / media.durationMs.toFloat()).coerceIn(0f, 0.999f)
                 (ratio * plain.size).toInt().coerceIn(0, plain.lastIndex)
             } else 0
             return colorizeSingle(plain[idx], pastColor, italic = false)
@@ -260,12 +343,47 @@ object LyricsRepository {
         return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
     }
 
-    private fun fetchFromLrclib(
+    private fun scoreCandidate(
+        obj: JSONObject,
+        rawTitleLower: String,
+        cleanArtistLower: String,
+        cleanAlbumLower: String,
+        durationSec: Long
+    ): Double {
+        var score = 0.0
+        val candDur = obj.optDouble("duration", -1.0)
+        if (durationSec > 0L && candDur > 0.0) {
+            val diff = kotlin.math.abs(candDur - durationSec)
+            score -= diff * 12.0
+            if (diff <= 2.0) score += 45.0
+            else if (diff <= 4.0) score += 20.0
+            else if (diff > 12.0) score -= 120.0
+        }
+
+        val candTitle = obj.optString("trackName", "").lowercase()
+        val candArtist = obj.optString("artistName", "").lowercase()
+        val candAlbum = obj.optString("albumName", "").lowercase()
+        if (cleanArtistLower.isNotEmpty() && candArtist.contains(cleanArtistLower)) {
+            score += 30.0
+        }
+        if (cleanAlbumLower.isNotEmpty() && candAlbum.contains(cleanAlbumLower)) {
+            score += 25.0
+        }
+        for (tag in VARIANT_TAGS) {
+            if (candTitle.contains(tag) && !rawTitleLower.contains(tag)) {
+                score -= 100.0
+            }
+        }
+        return score
+    }
+
+    private fun searchDistinctSyncedVersions(
         trackKey: String,
         rawTitle: String,
         rawArtist: String,
-        durationMs: Long = 0L
-    ): TrackLyrics? {
+        durationMs: Long,
+        rawAlbum: String
+    ): List<TrackLyrics> {
         val cleanTitle = stripTrackNoise(rawTitle)
         val cleanArtist = rawArtist
             .takeIf { !it.equals("Spotify", ignoreCase = true) && !it.equals("Media", ignoreCase = true) }
@@ -277,10 +395,68 @@ object LyricsRepository {
         val durationSec = ((durationMs + 500L) / 1000L).coerceAtLeast(0L)
 
         return try {
-            // 1. Exact endpoint WITH duration so LRCLIB returns the exact Spotify edition (not Radio Edit / Sped Up)
+            val searchQuery = if (cleanArtist.isNotEmpty()) {
+                "https://lrclib.net/api/search?track_name=${enc(cleanTitle)}&artist_name=${enc(cleanArtist)}"
+            } else {
+                "https://lrclib.net/api/search?q=${enc(cleanTitle)}"
+            }
+            val (sCode, sBody) = httpGet(searchQuery)
+            if (sCode != 200 || sBody.isNullOrBlank()) return emptyList()
+
+            val arr = JSONArray(sBody)
+            val rawTitleLower = rawTitle.lowercase()
+            val cleanArtistLower = cleanArtist.lowercase()
+            val cleanAlbumLower = rawAlbum.trim().lowercase()
+
+            val scored = ArrayList<Pair<Double, TrackLyrics>>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val parsed = parseTrackJson(trackKey, obj) ?: continue
+                if (!parsed.hasSynced) continue
+                val s = scoreCandidate(obj, rawTitleLower, cleanArtistLower, cleanAlbumLower, durationSec)
+                scored.add(s to parsed)
+            }
+            scored.sortByDescending { it.first }
+
+            // Deduplicate by first-line timestamp (rounded to 500ms) so cycling jumps to genuinely different timings
+            val seenBuckets = HashSet<Long>()
+            val distinct = ArrayList<TrackLyrics>()
+            for ((_, item) in scored) {
+                val bucket = item.syncedLines.firstOrNull()?.timeMs?.div(500L) ?: continue
+                if (seenBuckets.add(bucket)) {
+                    distinct.add(item)
+                }
+            }
+            distinct
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun fetchFromLrclib(
+        trackKey: String,
+        rawTitle: String,
+        rawArtist: String,
+        durationMs: Long = 0L,
+        rawAlbum: String = ""
+    ): TrackLyrics? {
+        val cleanTitle = stripTrackNoise(rawTitle)
+        val cleanArtist = rawArtist
+            .takeIf { !it.equals("Spotify", ignoreCase = true) && !it.equals("Media", ignoreCase = true) }
+            .orEmpty()
+            .split(",", ";")
+            .firstOrNull()
+            ?.trim()
+            .orEmpty()
+        val cleanAlbum = rawAlbum.trim()
+        val durationSec = ((durationMs + 500L) / 1000L).coerceAtLeast(0L)
+
+        return try {
+            // 1. Exact endpoint WITH duration & album so LRCLIB returns the exact Spotify edition
             if (cleanArtist.isNotEmpty()) {
                 val durParam = if (durationSec > 0L) "&duration=$durationSec" else ""
-                val getUrl = "https://lrclib.net/api/get?track_name=${enc(cleanTitle)}&artist_name=${enc(cleanArtist)}$durParam"
+                val albumParam = if (cleanAlbum.isNotEmpty()) "&album_name=${enc(cleanAlbum)}" else ""
+                val getUrl = "https://lrclib.net/api/get?track_name=${enc(cleanTitle)}&artist_name=${enc(cleanArtist)}$albumParam$durParam"
                 val (code, body) = httpGet(getUrl)
                 if (code == 200 && !body.isNullOrBlank()) {
                     val obj = JSONObject(body)
@@ -292,7 +468,7 @@ object LyricsRepository {
                 }
             }
 
-            // 2. Search fallback: score ALL candidates by duration closeness + version/artist match
+            // 2. Search fallback: score ALL candidates by duration closeness + album/version/artist match
             val searchQuery = if (cleanArtist.isNotEmpty()) {
                 "https://lrclib.net/api/search?track_name=${enc(cleanTitle)}&artist_name=${enc(cleanArtist)}"
             } else {
@@ -303,6 +479,7 @@ object LyricsRepository {
                 val arr = JSONArray(sBody)
                 val rawTitleLower = rawTitle.lowercase()
                 val cleanArtistLower = cleanArtist.lowercase()
+                val cleanAlbumLower = cleanAlbum.lowercase()
 
                 var bestSynced: TrackLyrics? = null
                 var bestSyncedScore = Double.NEGATIVE_INFINITY
@@ -312,27 +489,7 @@ object LyricsRepository {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val parsed = parseTrackJson(trackKey, obj) ?: continue
-
-                    var score = 0.0
-                    val candDur = obj.optDouble("duration", -1.0)
-                    if (durationSec > 0L && candDur > 0.0) {
-                        val diff = kotlin.math.abs(candDur - durationSec)
-                        score -= diff * 12.0
-                        if (diff <= 2.0) score += 45.0
-                        else if (diff <= 4.0) score += 20.0
-                        else if (diff > 12.0) score -= 120.0
-                    }
-
-                    val candTitle = obj.optString("trackName", "").lowercase()
-                    val candArtist = obj.optString("artistName", "").lowercase()
-                    if (cleanArtistLower.isNotEmpty() && candArtist.contains(cleanArtistLower)) {
-                        score += 30.0
-                    }
-                    for (tag in VARIANT_TAGS) {
-                        if (candTitle.contains(tag) && !rawTitleLower.contains(tag)) {
-                            score -= 100.0
-                        }
-                    }
+                    val score = scoreCandidate(obj, rawTitleLower, cleanArtistLower, cleanAlbumLower, durationSec)
 
                     if (parsed.hasSynced && score > bestSyncedScore) {
                         bestSynced = parsed
@@ -443,6 +600,8 @@ object LyricsRepository {
 
             val root = JSONObject().apply {
                 put("key", key)
+                put("offsetMs", lyrics.offsetMs)
+                put("versionIndex", lyrics.versionIndex)
                 put("synced", syncedArr)
                 put("plain", plainArr)
             }
@@ -457,6 +616,8 @@ object LyricsRepository {
             val file = cacheFile(context, key)
             if (!file.exists()) return null
             val root = JSONObject(file.readText(Charsets.UTF_8))
+            val offsetMs = root.optLong("offsetMs", 0L)
+            val versionIndex = root.optInt("versionIndex", 0)
             val syncedArr = root.optJSONArray("synced") ?: JSONArray()
             val synced = ArrayList<LyricLine>(syncedArr.length())
             for (i in 0 until syncedArr.length()) {
@@ -469,7 +630,17 @@ object LyricsRepository {
                 val line = plainArr.optString(i, "")
                 if (line.isNotBlank()) plain.add(line)
             }
-            if (synced.isEmpty() && plain.isEmpty()) null else TrackLyrics(key, synced, plain)
+            if (synced.isEmpty() && plain.isEmpty()) {
+                null
+            } else {
+                TrackLyrics(
+                    trackKey = key,
+                    syncedLines = synced,
+                    plainLines = plain,
+                    offsetMs = offsetMs,
+                    versionIndex = versionIndex
+                )
+            }
         } catch (_: Exception) {
             null
         }

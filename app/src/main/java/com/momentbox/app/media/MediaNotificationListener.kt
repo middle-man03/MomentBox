@@ -508,6 +508,7 @@ class MediaNotificationListener : NotificationListenerService() {
             val artist = artistRaw.ifBlank {
                 if (isSpotifyPackage(controller.packageName)) "Spotify" else "Media"
             }
+            val album = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
             val durationMs = (meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
             val stateCode = playback?.state ?: PlaybackState.STATE_NONE
             val isBuffering = stateCode == PlaybackState.STATE_BUFFERING
@@ -526,6 +527,7 @@ class MediaNotificationListener : NotificationListenerService() {
                 isPlaying = isPlaying,
                 title = title,
                 artist = artist,
+                album = album,
                 packageName = controller.packageName,
                 durationMs = durationMs,
                 positionMs = rawPos,

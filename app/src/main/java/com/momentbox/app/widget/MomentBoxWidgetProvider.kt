@@ -316,8 +316,9 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                             val fetchTitle = media.title
                             val fetchArtist = media.artist
                             val fetchDur = media.durationMs
+                            val fetchAlbum = media.album
                             widgetScope.launch {
-                                val fetched = LyricsRepository.getOrFetch(context, fetchTitle, fetchArtist, fetchDur)
+                                val fetched = LyricsRepository.getOrFetch(context, fetchTitle, fetchArtist, fetchDur, fetchAlbum)
                                 if (fetched != null && (fetched.hasSynced || fetched.hasPlain)) {
                                     requestDirectUpdate(context)
                                 }
