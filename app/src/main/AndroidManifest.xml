@@ -90,7 +90,12 @@
             android:name=".reminder.ReminderAlarmReceiver"
             android:exported="false" />
 
-        <!-- Re-schedule reminders after reboot -->
+        <!-- Day/Night Auto-Switch 06:00 & 18:00 Widget Refresh Receiver -->
+        <receiver
+            android:name=".widget.ThemeAutoSwitchReceiver"
+            android:exported="false" />
+
+        <!-- Re-schedule reminders and auto-switch after reboot -->
         <receiver
             android:name=".reminder.BootReceiver"
             android:exported="true">
