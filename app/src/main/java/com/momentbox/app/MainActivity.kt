@@ -455,7 +455,7 @@ private fun WidgetStudioScreen(
     LaunchedEffect(mediaState.title, mediaState.artist, mediaState.isActive) {
         if (mediaState.isActive && mediaState.title.isNotBlank()) {
             activeLyrics = withContext(Dispatchers.IO) {
-                LyricsRepository.getOrFetch(context, mediaState.title, mediaState.artist)
+                LyricsRepository.getOrFetch(context, mediaState.title, mediaState.artist, mediaState.durationMs)
             }
         } else {
             activeLyrics = null
@@ -2148,7 +2148,7 @@ private fun SpotifyHyperOsScreen(mediaState: MediaPlaybackState) {
         if (mediaState.isActive && mediaState.title.isNotBlank()) {
             isFetchingLyrics = true
             cachedLyrics = withContext(Dispatchers.IO) {
-                LyricsRepository.getOrFetch(context, mediaState.title, mediaState.artist)
+                LyricsRepository.getOrFetch(context, mediaState.title, mediaState.artist, mediaState.durationMs)
             }
             isFetchingLyrics = false
         } else {
@@ -2277,7 +2277,7 @@ private fun SpotifyHyperOsScreen(mediaState: MediaPlaybackState) {
                     scope.launch {
                         isFetchingLyrics = true
                         cachedLyrics = withContext(Dispatchers.IO) {
-                            LyricsRepository.getOrFetch(context, mediaState.title, mediaState.artist)
+                            LyricsRepository.getOrFetch(context, mediaState.title, mediaState.artist, mediaState.durationMs)
                         }
                         isFetchingLyrics = false
                         MomentBoxWidgetProvider.requestDirectUpdate(context)

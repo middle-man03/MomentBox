@@ -311,12 +311,13 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
 
                     // Read cached lyrics (<1ms, non-blocking) and kick off background LRCLIB fetch if needed
                     val cachedLyrics = if (media.isActive && config.lyricsEnabled) {
-                        val local = LyricsRepository.getCachedOnly(context, media.title, media.artist)
-                        if (local == null && LyricsRepository.shouldAttemptFetch(context, media.title, media.artist)) {
+                        val local = LyricsRepository.getCachedOnly(context, media.title, media.artist, media.durationMs)
+                        if (local == null && LyricsRepository.shouldAttemptFetch(context, media.title, media.artist, media.durationMs)) {
                             val fetchTitle = media.title
                             val fetchArtist = media.artist
+                            val fetchDur = media.durationMs
                             widgetScope.launch {
-                                val fetched = LyricsRepository.getOrFetch(context, fetchTitle, fetchArtist)
+                                val fetched = LyricsRepository.getOrFetch(context, fetchTitle, fetchArtist, fetchDur)
                                 if (fetched != null && (fetched.hasSynced || fetched.hasPlain)) {
                                     requestDirectUpdate(context)
                                 }

@@ -40,9 +40,10 @@ data class TrackLyrics(
 object LyricsRepository {
 
     private const val CACHE_DIR = "lyrics_cache"
-    private const val LEAD_IN_ADVANCE_MS = 750L
+    private const val LEAD_IN_ADVANCE_MS = 0L
     private const val RETRY_COOLDOWN_MS = 8_000L
     private val TIMESTAMP_REGEX = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
+    private val VARIANT_TAGS = listOf("sped up", "slowed", "nightcore", "8d", "remix", "live", "acoustic", "karaoke", "instrumental")
 
     private val memoryCache: MutableMap<String, TrackLyrics> =
         Collections.synchronizedMap(
@@ -56,13 +57,15 @@ object LyricsRepository {
     private val inFlightKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val lastFailedAttemptMs: MutableMap<String, Long> = Collections.synchronizedMap(HashMap())
 
-    fun buildTrackKey(title: String, artist: String): String {
-        return "${title.trim().lowercase()}|${artist.trim().lowercase()}"
+    fun buildTrackKey(title: String, artist: String, durationMs: Long = 0L): String {
+        val durSec = ((durationMs + 500L) / 1000L).coerceAtLeast(0L)
+        val base = "${title.trim().lowercase()}|${artist.trim().lowercase()}"
+        return if (durSec > 0L) "v2|$base|$durSec" else "v2|$base"
     }
 
-    fun getCachedOnly(context: Context, title: String, artist: String): TrackLyrics? {
+    fun getCachedOnly(context: Context, title: String, artist: String, durationMs: Long = 0L): TrackLyrics? {
         if (title.isBlank()) return null
-        val key = buildTrackKey(title, artist)
+        val key = buildTrackKey(title, artist, durationMs)
         memoryCache[key]?.let { return it }
 
         val disk = readFromDisk(context, key)
@@ -73,29 +76,29 @@ object LyricsRepository {
         return null
     }
 
-    fun shouldAttemptFetch(context: Context, title: String, artist: String): Boolean {
+    fun shouldAttemptFetch(context: Context, title: String, artist: String, durationMs: Long = 0L): Boolean {
         if (title.isBlank()) return false
-        val key = buildTrackKey(title, artist)
-        if (getCachedOnly(context, title, artist) != null) return false
+        val key = buildTrackKey(title, artist, durationMs)
+        if (getCachedOnly(context, title, artist, durationMs) != null) return false
         if (inFlightKeys.contains(key)) return false
         val lastFail = lastFailedAttemptMs[key] ?: 0L
         return (System.currentTimeMillis() - lastFail) >= RETRY_COOLDOWN_MS
     }
 
     /**
-     * Loads from memory/disk cache first; if missing, queries LRCLIB and saves offline cache.
+     * Loads from memory/disk cache first; if missing, queries LRCLIB with duration matching and saves offline cache.
      * Must be called on Dispatchers.IO.
      */
-    fun getOrFetch(context: Context, title: String, artist: String): TrackLyrics? {
+    fun getOrFetch(context: Context, title: String, artist: String, durationMs: Long = 0L): TrackLyrics? {
         if (title.isBlank()) return null
-        val key = buildTrackKey(title, artist)
-        getCachedOnly(context, title, artist)?.let { return it }
+        val key = buildTrackKey(title, artist, durationMs)
+        getCachedOnly(context, title, artist, durationMs)?.let { return it }
 
         if (!inFlightKeys.add(key)) {
-            return getCachedOnly(context, title, artist)
+            return getCachedOnly(context, title, artist, durationMs)
         }
         return try {
-            val fetched = fetchFromLrclib(key, title.trim(), artist.trim())
+            val fetched = fetchFromLrclib(key, title.trim(), artist.trim(), durationMs)
             if (fetched == null) {
                 lastFailedAttemptMs[key] = System.currentTimeMillis()
                 return null
@@ -118,7 +121,7 @@ object LyricsRepository {
     )
 
     private fun resolveSyncedCursor(lines: List<LyricLine>, posMs: Long): SyncedCursor {
-        // Find active line with 750ms early lead-in preview for the next line
+        // Match exact LRC timestamps (no premature lead-in jump)
         var activeIndex = 0
         for (i in lines.indices) {
             val previewStart = (lines[i].timeMs - LEAD_IN_ADVANCE_MS).coerceAtLeast(0L)
@@ -131,7 +134,7 @@ object LyricsRepository {
 
         val line = lines[activeIndex]
         val nextLineStart = lines.getOrNull(activeIndex + 1)?.timeMs ?: (line.timeMs + 4200L)
-        val vocalWindowMs = ((nextLineStart - LEAD_IN_ADVANCE_MS) - line.timeMs).coerceIn(1100L, 6500L)
+        val vocalWindowMs = (nextLineStart - line.timeMs).coerceIn(1100L, 6500L)
         val words = line.text.split(Regex("\\s+")).filter { it.isNotEmpty() }
 
         val activeWordIdx: Int = when {
@@ -156,7 +159,7 @@ object LyricsRepository {
         lyricsEnabled: Boolean,
         includeProgressBar: Boolean = false
     ): String {
-        val trackKey = buildTrackKey(media.title, media.artist)
+        val trackKey = buildTrackKey(media.title, media.artist, media.durationMs)
         val barSuffix = if (includeProgressBar && media.isActive) "|p${media.progressPercent() / 2}" else ""
         if (!lyricsEnabled) return "off|$trackKey|${media.isActive}|${media.isPlaying}$barSuffix"
         if (!media.isActive || media.title.isBlank()) return "idle$barSuffix"
@@ -177,8 +180,7 @@ object LyricsRepository {
     }
 
     /**
-     * Renders the current lyric line with Word-by-Word ("Kata per Kata") + 750ms early dim lead-in
-     * so upcoming words appear slightly before the singer starts and light up on tempo.
+     * Renders the current lyric line with Word-by-Word ("Kata per Kata") synced to exact LRC timestamps.
      */
     fun buildWidgetLyricSpannable(
         media: MediaPlaybackState,
@@ -258,7 +260,12 @@ object LyricsRepository {
         return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
     }
 
-    private fun fetchFromLrclib(trackKey: String, rawTitle: String, rawArtist: String): TrackLyrics? {
+    private fun fetchFromLrclib(
+        trackKey: String,
+        rawTitle: String,
+        rawArtist: String,
+        durationMs: Long = 0L
+    ): TrackLyrics? {
         val cleanTitle = stripTrackNoise(rawTitle)
         val cleanArtist = rawArtist
             .takeIf { !it.equals("Spotify", ignoreCase = true) && !it.equals("Media", ignoreCase = true) }
@@ -267,20 +274,25 @@ object LyricsRepository {
             .firstOrNull()
             ?.trim()
             .orEmpty()
+        val durationSec = ((durationMs + 500L) / 1000L).coerceAtLeast(0L)
 
         return try {
-            // 1. Exact endpoint
+            // 1. Exact endpoint WITH duration so LRCLIB returns the exact Spotify edition (not Radio Edit / Sped Up)
             if (cleanArtist.isNotEmpty()) {
-                val getUrl = "https://lrclib.net/api/get?track_name=${enc(cleanTitle)}&artist_name=${enc(cleanArtist)}"
+                val durParam = if (durationSec > 0L) "&duration=$durationSec" else ""
+                val getUrl = "https://lrclib.net/api/get?track_name=${enc(cleanTitle)}&artist_name=${enc(cleanArtist)}$durParam"
                 val (code, body) = httpGet(getUrl)
                 if (code == 200 && !body.isNullOrBlank()) {
-                    parseTrackJson(trackKey, JSONObject(body))?.let {
-                        if (it.hasSynced || it.hasPlain) return it
+                    val obj = JSONObject(body)
+                    val candDur = obj.optDouble("duration", -1.0)
+                    val durOk = durationSec <= 0L || candDur <= 0.0 || kotlin.math.abs(candDur - durationSec) <= 4.0
+                    parseTrackJson(trackKey, obj)?.let {
+                        if (it.hasSynced && durOk) return it
                     }
                 }
             }
 
-            // 2. Search fallback (handles remasters, feat. artists, or missing artist tag)
+            // 2. Search fallback: score ALL candidates by duration closeness + version/artist match
             val searchQuery = if (cleanArtist.isNotEmpty()) {
                 "https://lrclib.net/api/search?track_name=${enc(cleanTitle)}&artist_name=${enc(cleanArtist)}"
             } else {
@@ -289,14 +301,50 @@ object LyricsRepository {
             val (sCode, sBody) = httpGet(searchQuery)
             if (sCode == 200 && !sBody.isNullOrBlank()) {
                 val arr = JSONArray(sBody)
-                var plainFallback: TrackLyrics? = null
+                val rawTitleLower = rawTitle.lowercase()
+                val cleanArtistLower = cleanArtist.lowercase()
+
+                var bestSynced: TrackLyrics? = null
+                var bestSyncedScore = Double.NEGATIVE_INFINITY
+                var bestPlain: TrackLyrics? = null
+                var bestPlainScore = Double.NEGATIVE_INFINITY
+
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val parsed = parseTrackJson(trackKey, obj) ?: continue
-                    if (parsed.hasSynced) return parsed
-                    if (plainFallback == null && parsed.hasPlain) plainFallback = parsed
+
+                    var score = 0.0
+                    val candDur = obj.optDouble("duration", -1.0)
+                    if (durationSec > 0L && candDur > 0.0) {
+                        val diff = kotlin.math.abs(candDur - durationSec)
+                        score -= diff * 12.0
+                        if (diff <= 2.0) score += 45.0
+                        else if (diff <= 4.0) score += 20.0
+                        else if (diff > 12.0) score -= 120.0
+                    }
+
+                    val candTitle = obj.optString("trackName", "").lowercase()
+                    val candArtist = obj.optString("artistName", "").lowercase()
+                    if (cleanArtistLower.isNotEmpty() && candArtist.contains(cleanArtistLower)) {
+                        score += 30.0
+                    }
+                    for (tag in VARIANT_TAGS) {
+                        if (candTitle.contains(tag) && !rawTitleLower.contains(tag)) {
+                            score -= 100.0
+                        }
+                    }
+
+                    if (parsed.hasSynced && score > bestSyncedScore) {
+                        bestSynced = parsed
+                        bestSyncedScore = score
+                    } else if (!parsed.hasSynced && parsed.hasPlain && score > bestPlainScore) {
+                        bestPlain = parsed
+                        bestPlainScore = score
+                    }
                 }
-                if (plainFallback != null) return plainFallback
+
+                if (bestSynced != null) return bestSynced
+                if (bestPlain != null) return bestPlain
                 return TrackLyrics(trackKey, emptyList(), emptyList(), notFoundOnline = true)
             }
             null
