@@ -310,12 +310,17 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun layoutForArchetype(archetype: ThemeArchetype): Int = when (archetype) {
-            ThemeArchetype.EDITORIAL -> R.layout.widget_moment_box
-            ThemeArchetype.MASTHEAD -> R.layout.widget_theme_masthead
-            ThemeArchetype.VINYL_SPLIT -> R.layout.widget_theme_vinyl
-            ThemeArchetype.SMOKE_GLASS -> R.layout.widget_theme_glass
-            ThemeArchetype.BENTO_MODULAR -> R.layout.widget_theme_bento
+        private fun layoutForPalette(palette: EditorialPalette): Int = when (palette) {
+            EditorialPalette.POLAROID, EditorialPalette.ALABASTER -> R.layout.widget_theme_polaroid
+            EditorialPalette.LEICA, EditorialPalette.LEICA_SILVER -> R.layout.widget_theme_masthead
+            EditorialPalette.VINYL, EditorialPalette.IVORY_VINYL -> R.layout.widget_theme_vinyl
+            EditorialPalette.GLASS, EditorialPalette.DAYLIGHT_FROST -> R.layout.widget_theme_glass
+            EditorialPalette.GALLERY, EditorialPalette.LOUVRE_MAT -> R.layout.widget_theme_gallery
+            EditorialPalette.NOTHING, EditorialPalette.TE_PAPER -> R.layout.widget_theme_nothing
+            EditorialPalette.BENTO, EditorialPalette.NORDIC_BENTO -> R.layout.widget_theme_bento
+            EditorialPalette.KINFOLK, EditorialPalette.KINFOLK_CREAM -> R.layout.widget_theme_kinfolk
+            EditorialPalette.BRAUN, EditorialPalette.RAMS_SNOW -> R.layout.widget_theme_braun
+            EditorialPalette.ZEN, EditorialPalette.KYOTO_WASHI -> R.layout.widget_moment_box
         }
 
         private suspend fun performSerializedUpdate(context: Context) {
@@ -446,7 +451,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                             )
                         }
 
-                        val layoutResId = layoutForArchetype(palette.archetype)
+                        val layoutResId = layoutForPalette(palette)
                         val counterStr = String.format(Locale.US, "%02d/%02d", activePhotoIdx + 1, totalPhotos.coerceAtLeast(1))
 
                         val options = manager.getAppWidgetOptions(widgetId)
@@ -456,7 +461,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
 
                         val views = RemoteViews(context.packageName, layoutResId)
 
-                        // 1. Card & Archetype Structural Styling
+                        // 1. Card & Bespoke Layout Structural Styling
                         views.setInt(R.id.widget_card_container, "setBackgroundResource", palette.cardRes)
                         views.setInt(R.id.widget_bottom_drawer_card, "setBackgroundResource", palette.cardRes)
                         views.setInt(R.id.widget_caption_divider, "setBackgroundColor", effectiveDividerColor)
@@ -464,19 +469,50 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         if (palette.archetype == ThemeArchetype.BENTO_MODULAR) {
                             views.setInt(R.id.widget_bento_left_pod, "setBackgroundResource", palette.cardRes)
                             views.setInt(R.id.widget_secondary_pod, "setBackgroundResource", palette.card2Res)
-                        } else if (palette.archetype == ThemeArchetype.SMOKE_GLASS) {
-                            views.setInt(R.id.widget_secondary_pod, "setBackgroundResource", palette.card2Res)
-                        } else if (
-                            palette == EditorialPalette.GALLERY ||
-                            palette == EditorialPalette.LOUVRE_MAT ||
-                            palette == EditorialPalette.BRAUN ||
-                            palette == EditorialPalette.RAMS_SNOW
+                        } else if (palette.archetype == ThemeArchetype.SMOKE_GLASS ||
+                            palette == EditorialPalette.POLAROID ||
+                            palette == EditorialPalette.ALABASTER
                         ) {
                             views.setInt(R.id.widget_secondary_pod, "setBackgroundResource", palette.card2Res)
-                            views.setViewPadding(R.id.widget_secondary_pod, 10, 10, 10, 10)
+                        } else if (palette == EditorialPalette.GALLERY || palette == EditorialPalette.LOUVRE_MAT) {
+                            views.setInt(R.id.widget_photo_container, "setBackgroundResource", palette.card2Res)
+                            views.setInt(R.id.widget_secondary_pod, "setBackgroundResource", 0)
+                        } else if (palette == EditorialPalette.BRAUN || palette == EditorialPalette.RAMS_SNOW) {
+                            views.setInt(R.id.widget_photo_container, "setBackgroundResource", palette.card2Res)
+                            views.setInt(R.id.widget_secondary_pod, "setBackgroundResource", palette.card2Res)
                         } else if (palette.archetype != ThemeArchetype.VINYL_SPLIT) {
                             views.setInt(R.id.widget_secondary_pod, "setBackgroundResource", 0)
                             views.setViewPadding(R.id.widget_secondary_pod, 0, 0, 0, 0)
+                        }
+
+                        // Bespoke Nothing / Field Paper Big Telemetry Readout (06 & 16)
+                        if (palette == EditorialPalette.NOTHING || palette == EditorialPalette.TE_PAPER) {
+                            views.setTextViewText(
+                                R.id.widget_hub_temp_label,
+                                if (modules.weather) "${hubState.cityName.uppercase(Locale.US)} · ${hubState.weather.label.uppercase(Locale.US)}"
+                                else "WEATHER OFF"
+                            )
+                            views.setTextColor(R.id.widget_hub_temp_label, palette.mutedHex)
+                            views.setTextViewText(
+                                R.id.widget_hub_temp_big,
+                                if (modules.weather) "${hubState.weather.tempC}°" else "--"
+                            )
+                            views.setTextColor(R.id.widget_hub_temp_big, palette.textHex)
+
+                            views.setTextViewText(
+                                R.id.widget_hub_cd_label,
+                                if (modules.countdown && nearestCountdown != null) nearestCountdown.title.uppercase(Locale.US)
+                                else if (modules.prayer) nextPrayer.name.uppercase(Locale.US)
+                                else "T-MINUS"
+                            )
+                            views.setTextColor(R.id.widget_hub_cd_label, palette.mutedHex)
+                            views.setTextViewText(
+                                R.id.widget_hub_cd_big,
+                                if (modules.countdown && nearestCountdown != null) nearestCountdown.badgeLabel()
+                                else if (modules.prayer) nextPrayer.timeText
+                                else "OK"
+                            )
+                            views.setTextColor(R.id.widget_hub_cd_big, effectiveDotColor)
                         }
 
                         // Masthead Tag + Live Weather & Countdown badge
@@ -484,10 +520,14 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         val countdownTag = if (modules.countdown && nearestCountdown != null) nearestCountdown.badgeLabel() else null
                         bindMasthead(views, palette, activePhotoIdx, totalPhotos, weatherTag, countdownTag)
 
-                        // Braun Hi-Fi Live Track Progress Bar (09 & 19)
+                        // Braun Hi-Fi VU-Meter Bar (09 & 19): Spotify track progress OR Countdown progress when idle
                         val showHiFiBar = palette == EditorialPalette.BRAUN || palette == EditorialPalette.RAMS_SNOW
                         if (showHiFiBar) {
-                            val pct = if (media.isActive) media.progressPercent().coerceAtLeast(8) else 0
+                            val pct = when {
+                                media.isActive -> media.progressPercent().coerceAtLeast(8)
+                                modules.countdown && nearestCountdown != null -> nearestCountdown.progressPercent()
+                                else -> 35
+                            }
                             if (palette.isLight) {
                                 views.setViewVisibility(R.id.widget_hifi_progress_light, View.VISIBLE)
                                 views.setViewVisibility(R.id.widget_hifi_progress_dark, View.GONE)

@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bespoke Layout: NOTHING MONO-TECH / FIELD PAPER (06 & 16)
+     Huge 26sp Monospace Telemetry Readout (Weather LEFT, Countdown H-N RIGHT) + Compact Photo Strip -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_outer_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/widget_card_container"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@drawable/th_nothing_card"
+        android:orientation="vertical"
+        android:padding="11dp">
+
+        <!-- Mono-Tech Header -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingBottom="4dp">
+
+            <TextView
+                android:id="@+id/widget_masthead_tag"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.10"
+                android:maxLines="1"
+                android:text="● SYS//HAYS"
+                android:textColor="#EF4444"
+                android:textSize="9sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_btn_drawer_pill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/th_nothing_pill"
+                android:fontFamily="monospace"
+                android:maxLines="1"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="2dp"
+                android:text="0✓ · 0✎"
+                android:textColor="#F4F4F5"
+                android:textSize="8.5sp" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/widget_masthead_divider"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#26262B" />
+
+        <!-- HUGE TELEMETRY ROW: Big Temp LEFT + Big Countdown RIGHT -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="bottom"
+            android:orientation="horizontal"
+            android:paddingVertical="6dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/widget_hub_temp_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.08"
+                    android:maxLines="1"
+                    android:text="WEATHER"
+                    android:textColor="#A1A1AA"
+                    android:textSize="8sp" />
+
+                <TextView
+                    android:id="@+id/widget_hub_temp_big"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:maxLines="1"
+                    android:text="29°"
+                    android:textColor="#F4F4F5"
+                    android:textSize="26sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="end"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/widget_hub_cd_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="monospace"
+                    android:letterSpacing="0.08"
+                    android:maxLines="1"
+                    android:text="T-MINUS"
+                    android:textColor="#A1A1AA"
+                    android:textSize="8sp" />
+
+                <TextView
+                    android:id="@+id/widget_hub_cd_big"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:maxLines="1"
+                    android:text="H-4"
+                    android:textColor="#EF4444"
+                    android:textSize="26sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Compact Photo Strip + Quote Overlay -->
+        <FrameLayout
+            android:id="@+id/widget_photo_container"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <ImageView
+                android:id="@+id/widget_bg_image"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/th_nothing_clip"
+                android:clipToOutline="true"
+                android:contentDescription="Foto Nothing"
+                android:scaleType="centerCrop" />
+
+            <TextView
+                android:id="@+id/widget_photo_counter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/widget_btn_prev_photo"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center_vertical|start"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_photo_nav_btn"
+                android:padding="4dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_chevron_left"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/widget_btn_next_photo"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center_vertical|end"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_photo_nav_btn"
+                android:padding="4dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_chevron_right"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/widget_photo_dots"
+                android:layout_width="wrap_content"
+                android:layout_height="6dp"
+                android:layout_gravity="bottom|center_horizontal"
+                android:layout_marginBottom="4dp"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/widget_quote_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:maxLines="1"
+            android:paddingTop="5dp"
+            android:text="“Lari sebentar, pulang waras”"
+            android:textColor="#F4F4F5"
+            android:textSize="10.5sp" />
+
+        <FrameLayout
+            android:id="@+id/widget_caption_divider"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginVertical="4dp"
+            android:background="#222227" />
+
+        <!-- Lyric / Hub Smart Fallback -->
+        <LinearLayout
+            android:id="@+id/widget_secondary_pod"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_lyric_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:maxLines="2"
+                android:textColor="#FFFFFF"
+                android:textSize="10sp" />
+
+            <!-- Bottom Transport / Pomodoro Row -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingTop="5dp">
+
+                <LinearLayout
+                    android:id="@+id/widget_spotify_open_area"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/widget_spotify_dot"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:paddingEnd="5dp"
+                        android:text="●"
+                        android:textColor="#EF4444"
+                        android:textSize="10sp" />
+
+                    <TextView
+                        android:id="@+id/widget_track_label"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:fontFamily="monospace"
+                        android:maxLines="1"
+                        android:text="SPOTIFY // POMODORO"
+                        android:textColor="#A1A1AA"
+                        android:textSize="9.5sp" />
+                </LinearLayout>
+
+                <ImageButton
+                    android:id="@+id/widget_btn_prev"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_marginEnd="4dp"
+                    android:background="@drawable/th_nothing_sec"
+                    android:padding="5dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_prev" />
+
+                <ImageButton
+                    android:id="@+id/widget_btn_play"
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:layout_marginEnd="4dp"
+                    android:background="@drawable/th_nothing_pri"
+                    android:padding="5dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_play" />
+
+                <ImageButton
+                    android:id="@+id/widget_btn_next"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:background="@drawable/th_nothing_sec"
+                    android:padding="5dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_next" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/widget_inline_drawer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_bottom_drawer_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone" />
+</LinearLayout>
