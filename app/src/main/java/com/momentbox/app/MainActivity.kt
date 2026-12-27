@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Tune
@@ -106,17 +108,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.momentbox.app.data.DrawerTab
+import com.momentbox.app.data.DynamicColorMode
 import com.momentbox.app.data.EditorialPalette
 import com.momentbox.app.data.MediaPlaybackState
+import com.momentbox.app.data.MomentEntity
 import com.momentbox.app.data.NoteEntity
 import com.momentbox.app.data.QuoteAlign
 import com.momentbox.app.data.ReminderEntity
 import com.momentbox.app.data.ThemeArchetype
 import com.momentbox.app.data.WidgetConfig
 import com.momentbox.app.data.WidgetPreferences
+import com.momentbox.app.media.DynamicColorEngine
 import com.momentbox.app.media.LyricsRepository
 import com.momentbox.app.media.MediaNotificationListener
 import com.momentbox.app.media.PhotoProcessor
+import com.momentbox.app.media.StoryExporter
 import com.momentbox.app.media.TrackLyrics
 import com.momentbox.app.reminder.ReminderScheduler
 import com.momentbox.app.widget.MomentBoxWidgetProvider
@@ -125,6 +131,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -260,6 +267,7 @@ private fun MomentBoxRoot(
 
     val reminders by app.database.reminderDao().observeAll().collectAsState(initial = emptyList())
     val notes by app.database.noteDao().observeAll().collectAsState(initial = emptyList())
+    val moments by app.database.momentDao().observeAll().collectAsState(initial = emptyList())
 
     LaunchedEffect(loadedConfig != null, selectedWidgetId) {
         val cfg = loadedConfig ?: return@LaunchedEffect
@@ -292,19 +300,25 @@ private fun MomentBoxRoot(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Default.Tune, contentDescription = "Studio") },
-                    label = { Text("20 Tema") }
+                    label = { Text("Studio") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "Momen") },
+                    label = { Text("Momen") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     icon = { Icon(Icons.Default.EditNote, contentDescription = "Tugas & Catatan") },
-                    label = { Text("Tugas & Note") }
+                    label = { Text("Tugas") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Default.MusicNote, contentDescription = "Spotify & Lirik") },
-                    label = { Text("Lirik & Izin") }
+                    label = { Text("Spotify") }
                 )
             }
         }
@@ -336,6 +350,23 @@ private fun MomentBoxRoot(
                         onSave = { config ->
                             prefs.saveConfigForWidget(selectedWidgetId, config)
                             MomentBoxWidgetProvider.requestDirectUpdate(context)
+                        },
+                        onSaveMoment = { cfg, lyricLine, noteText ->
+                            val copiedPhoto = withContext(Dispatchers.IO) {
+                                StoryExporter.copyPhotoForMoment(context, cfg)
+                            }
+                            app.database.momentDao().insert(
+                                MomentEntity(
+                                    createdAtMillis = System.currentTimeMillis(),
+                                    photoFileName = copiedPhoto,
+                                    songTitle = mediaState.title,
+                                    songArtist = mediaState.artist,
+                                    lyricSnippet = lyricLine,
+                                    quoteText = cfg.quote,
+                                    noteText = noteText,
+                                    paletteId = cfg.effectivePalette().id
+                                )
+                            )
                         },
                         onToggleTaskFromPreview = { item ->
                             val updated = item.copy(isDone = !item.isDone)
@@ -443,6 +474,34 @@ private fun MomentBoxRoot(
                         }
                     )
                     2 -> SpotifyHyperOsScreen(mediaState = mediaState)
+                    3 -> MomentsTimelineScreen(
+                        moments = moments,
+                        currentConfig = readyConfig,
+                        mediaState = mediaState,
+                        onSaveMoment = { lyricLine, noteText ->
+                            val copiedPhoto = withContext(Dispatchers.IO) {
+                                StoryExporter.copyPhotoForMoment(context, readyConfig)
+                            }
+                            app.database.momentDao().insert(
+                                MomentEntity(
+                                    createdAtMillis = System.currentTimeMillis(),
+                                    photoFileName = copiedPhoto,
+                                    songTitle = mediaState.title,
+                                    songArtist = mediaState.artist,
+                                    lyricSnippet = lyricLine,
+                                    quoteText = readyConfig.quote,
+                                    noteText = noteText,
+                                    paletteId = readyConfig.effectivePalette().id
+                                )
+                            )
+                        },
+                        onDeleteMoment = { moment ->
+                            withContext(Dispatchers.IO) {
+                                StoryExporter.deleteMomentPhoto(context, moment.photoFileName)
+                            }
+                            app.database.momentDao().deleteById(moment.id)
+                        }
+                    )
                 }
             }
         }
@@ -462,6 +521,7 @@ private fun WidgetStudioScreen(
     notes: List<NoteEntity>,
     mediaState: MediaPlaybackState,
     onSave: suspend (WidgetConfig) -> Unit,
+    onSaveMoment: suspend (WidgetConfig, String, String) -> Unit,
     onToggleTaskFromPreview: suspend (ReminderEntity) -> Unit,
     onOpenTasksAndNotes: (DrawerTab) -> Unit
 ) {
@@ -856,6 +916,196 @@ private fun WidgetStudioScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Quick Action Row: 1-Tap Simpan Momen + Export 9:16 HD ke IG Story / WhatsApp
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = {
+                    scope.launch {
+                        val activeLyricStr = LyricsRepository.buildWidgetLyricSpannable(
+                            media = mediaState,
+                            lyrics = activeLyrics,
+                            palette = pal,
+                            lyricsEnabled = true
+                        ).toString()
+                        onSaveMoment(draft, activeLyricStr, "")
+                        Toast.makeText(context, "✦ Momen tersimpan ke Timeline!", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+            ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Simpan Momen", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        val exported = withContext(Dispatchers.IO) {
+                            val resolved = draft.resolvedForNow(draft.photoFiles.size)
+                            val activePal = resolved.palette
+                            val activeFiles = PhotoProcessor.resolvePhotoFiles(context, resolved)
+                            val photoFile = activeFiles.getOrNull(
+                                resolved.activePhotoIndex.coerceIn(0, (activeFiles.size - 1).coerceAtLeast(0))
+                            )?.let { File(context.filesDir, it) }
+                            val dynAccent = DynamicColorEngine.resolveAccent(context, resolved, activePal)
+                            val lyricStr = if (mediaState.isActive) {
+                                LyricsRepository.buildWidgetLyricSpannable(
+                                    media = mediaState,
+                                    lyrics = activeLyrics,
+                                    palette = activePal,
+                                    lyricsEnabled = resolved.lyricsEnabled
+                                ).toString()
+                            } else ""
+                            val bmp = StoryExporter.renderStoryBitmap(
+                                context = context,
+                                palette = activePal,
+                                quote = resolved.quote,
+                                songTitle = mediaState.title,
+                                songArtist = mediaState.artist,
+                                lyricLine = lyricStr,
+                                photoFile = photoFile,
+                                dynamicAccent = dynAccent
+                            )
+                            val savedGallery = StoryExporter.saveStoryToGallery(context, bmp)
+                            val shared = StoryExporter.shareStoryPng(context, bmp)
+                            bmp.recycle()
+                            savedGallery to shared
+                        }
+                        if (exported.first) {
+                            Toast.makeText(context, "Kartu 9:16 HD tersimpan di Galeri (Pictures/hays)!", Toast.LENGTH_SHORT).show()
+                        } else if (!exported.second) {
+                            Toast.makeText(context, "Gagal membuat kartu 9:16", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+            ) {
+                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Export 9:16", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        // Dynamic Color (Palette API) Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Warna Dinamis (Palette API)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Border, sorotan lirik, & aksen widget otomatis mengikuti warna foto atau cover lagu Spotify.",
+                    fontSize = 11.5.sp,
+                    color = Color(0xFF94A3B8)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DynamicColorMode.entries.forEach { mode ->
+                        val isSel = draft.dynamicColorMode == mode
+                        FilterChip(
+                            selected = isSel,
+                            onClick = { draft = draft.copy(dynamicColorMode = mode) },
+                            label = { Text(mode.label, fontSize = 12.sp) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Auto-Switch Day / Night Theme & Photo Card (06:00 <-> 18:00)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Switch Tema & Foto", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (draft.autoSwitchEnabled) {
+                                if (draft.isDaytime()) "Aktif · Sekarang Mode Siang (06:00–17:59)"
+                                else "Aktif · Sekarang Mode Malam (18:00–05:59)"
+                            } else {
+                                "06:00 otomatis Mode Terang, 18:00 otomatis Mode Gelap"
+                            },
+                            fontSize = 11.5.sp,
+                            color = if (draft.autoSwitchEnabled) Color(0xFFE5C787) else Color(0xFF94A3B8)
+                        )
+                    }
+                    Switch(
+                        checked = draft.autoSwitchEnabled,
+                        onCheckedChange = { enabled ->
+                            draft = draft.copy(autoSwitchEnabled = enabled)
+                        }
+                    )
+                }
+
+                if (draft.autoSwitchEnabled) {
+                    Text("Tema Siang (06:00 – 17:59)", fontSize = 11.5.sp, color = Color(0xFF94A3B8))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(EditorialPalette.entries.filter { it.isLight }) { lightPal ->
+                            FilterChip(
+                                selected = draft.dayPaletteId == lightPal.id,
+                                onClick = { draft = draft.copy(dayPaletteId = lightPal.id) },
+                                label = { Text(lightPal.displayName, fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
+
+                    Text("Tema Malam (18:00 – 05:59)", fontSize = 11.5.sp, color = Color(0xFF94A3B8))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(EditorialPalette.entries.filter { !it.isLight }) { darkPal ->
+                            FilterChip(
+                                selected = draft.nightPaletteId == darkPal.id,
+                                onClick = { draft = draft.copy(nightPaletteId = darkPal.id) },
+                                label = { Text(darkPal.displayName, fontSize = 11.5.sp) }
+                            )
+                        }
+                    }
+
+                    if (draft.photoFiles.size >= 2) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val next = (draft.dayPhotoIndex + 1) % draft.photoFiles.size
+                                    draft = draft.copy(dayPhotoIndex = next)
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Text("Foto Siang: #${draft.dayPhotoIndex + 1}", fontSize = 11.5.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val next = (draft.nightPhotoIndex + 1) % draft.photoFiles.size
+                                    draft = draft.copy(nightPhotoIndex = next)
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Text("Foto Malam: #${draft.nightPhotoIndex + 1}", fontSize = 11.5.sp)
                             }
                         }
                     }
@@ -2621,3 +2871,276 @@ private fun SettingRow(
         )
     }
 }
+
+@Composable
+private fun MomentsTimelineScreen(
+    moments: List<MomentEntity>,
+    currentConfig: WidgetConfig,
+    mediaState: MediaPlaybackState,
+    onSaveMoment: suspend (lyricLine: String, noteText: String) -> Unit,
+    onDeleteMoment: suspend (MomentEntity) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var quickNote by remember { mutableStateOf("") }
+    var activeLyrics by remember { mutableStateOf<TrackLyrics?>(null) }
+    var liveLyricLine by remember { mutableStateOf("") }
+    val dateFmt = remember { SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.getDefault()) }
+
+    LaunchedEffect(mediaState.title, mediaState.artist, mediaState.durationMs, mediaState.isActive) {
+        if (mediaState.isActive && mediaState.title.isNotBlank()) {
+            activeLyrics = withContext(Dispatchers.IO) {
+                LyricsRepository.getOrFetch(
+                    context,
+                    mediaState.title,
+                    mediaState.artist,
+                    mediaState.durationMs,
+                    mediaState.album
+                )
+            }
+        } else {
+            activeLyrics = null
+            liveLyricLine = ""
+        }
+    }
+
+    LaunchedEffect(mediaState, activeLyrics) {
+        val lyr = activeLyrics
+        if (!mediaState.isActive || lyr == null || (!lyr.hasSynced && !lyr.hasPlain)) {
+            liveLyricLine = ""
+            return@LaunchedEffect
+        }
+        while (true) {
+            liveLyricLine = LyricsRepository.buildWidgetLyricSpannable(
+                media = mediaState,
+                lyrics = lyr,
+                palette = EditorialPalette.LEICA,
+                lyricsEnabled = true
+            ).toString()
+            if (!mediaState.isPlaying) break
+            delay(450L)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("Timeline Momen", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Foto + lagu + bait lirik + catatan tersimpan offline di HP.",
+                    fontSize = 12.sp,
+                    color = Color(0xFF94A3B8)
+                )
+            }
+            Text(
+                "${moments.size} Momen",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFE5C787)
+            )
+        }
+
+        // 1-Tap Save Moment Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("1-Tap Simpan Momen Sekarang", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = if (mediaState.isActive) {
+                        "♪ ${mediaState.title} · ${mediaState.artist}"
+                    } else {
+                        "Tidak ada lagu aktif — tetap bisa simpan foto & catatan hari ini"
+                    },
+                    fontSize = 12.sp,
+                    color = Color(0xFF4ADE80)
+                )
+                if (liveLyricLine.isNotBlank()) {
+                    Text(
+                        text = "“$liveLyricLine”",
+                        fontSize = 12.5.sp,
+                        fontStyle = FontStyle.Italic,
+                        color = Color(0xFFF8FAFC),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedTextField(
+                    value = quickNote,
+                    onValueChange = { quickNote = it.take(160) },
+                    label = { Text("Catatan singkat hari ini (opsional)") },
+                    singleLine = false,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        scope.launch {
+                            onSaveMoment(liveLyricLine, quickNote.trim())
+                            quickNote = ""
+                            Toast.makeText(context, "✦ Momen tersimpan offline!", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Simpan Momen ke Timeline", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        if (moments.isEmpty()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "Belum ada momen tersimpan. Putar lagu favorit di Spotify lalu ketuk Simpan Momen di atas!",
+                    fontSize = 12.5.sp,
+                    color = Color(0xFF94A3B8),
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        } else {
+            moments.forEach { m ->
+                val photoFile = remember(m.photoFileName) {
+                    StoryExporter.resolveMomentPhotoFile(context, m.photoFileName)
+                }
+                val thumbBmp = remember(photoFile?.absolutePath) {
+                    photoFile?.let { PhotoProcessor.loadThumbnail(context, "moments/${it.name}", 240) }
+                        ?: photoFile?.let {
+                            try {
+                                android.graphics.BitmapFactory.decodeFile(it.absolutePath)
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                }
+                val mPal = EditorialPalette.fromId(m.paletteId)
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            if (thumbBmp != null) {
+                                Image(
+                                    bitmap = thumbBmp.asImageBitmap(),
+                                    contentDescription = "Foto Momen",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(mPal.card2Hex)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("h!", fontWeight = FontWeight.Bold, color = Color(mPal.dotActiveHex))
+                                }
+                            }
+
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    dateFmt.format(Date(m.createdAtMillis)),
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF94A3B8)
+                                )
+                                if (m.songTitle.isNotBlank()) {
+                                    Text(
+                                        "${m.songTitle}${if (m.songArtist.isNotBlank()) " · ${m.songArtist}" else ""}",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (m.lyricSnippet.isNotBlank()) {
+                                    Text(
+                                        "“${m.lyricSnippet}”",
+                                        fontSize = 12.sp,
+                                        fontStyle = FontStyle.Italic,
+                                        color = Color(0xFFE5C787),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (m.noteText.isNotBlank()) {
+                                    Text(m.noteText, fontSize = 12.5.sp, color = Color(0xFFF3F4F6))
+                                } else if (m.quoteText.isNotBlank()) {
+                                    Text(m.quoteText, fontSize = 12.sp, color = Color(0xFFCBD5E1))
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val ok = withContext(Dispatchers.IO) {
+                                            val bmp = StoryExporter.renderStoryBitmap(
+                                                context = context,
+                                                palette = mPal,
+                                                quote = m.noteText.ifBlank { m.quoteText.ifBlank { currentConfig.quote } },
+                                                songTitle = m.songTitle,
+                                                songArtist = m.songArtist,
+                                                lyricLine = m.lyricSnippet,
+                                                photoFile = photoFile
+                                            )
+                                            StoryExporter.saveStoryToGallery(context, bmp)
+                                            val shared = StoryExporter.shareStoryPng(context, bmp)
+                                            bmp.recycle()
+                                            shared
+                                        }
+                                        if (ok) {
+                                            Toast.makeText(context, "Kartu 9:16 HD siap dibagikan & tersimpan di Galeri!", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Export Story 9:16", fontSize = 12.sp)
+                            }
+                            IconButton(
+                                onClick = {
+                                    scope.launch { onDeleteMoment(m) }
+                                }
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Hapus Momen", tint = Color(0xFFF87171))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

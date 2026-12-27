@@ -344,14 +344,26 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
 
                     for (widgetId in appWidgetIds) {
                         ensureMigratedIfNeeded(context, prefs, widgetId)
-                        val config = prefs.getConfigForWidget(widgetId)
+                        val rawConfig = prefs.getConfigForWidget(widgetId)
+                        val rawPhotoFiles = PhotoProcessor.resolvePhotoFiles(context, rawConfig)
+                        val config = rawConfig.resolvedForNow(rawPhotoFiles.size)
                         val palette = config.palette
 
-                        val photoFiles = PhotoProcessor.resolvePhotoFiles(context, config)
+                        val photoFiles = rawPhotoFiles
                         val totalPhotos = photoFiles.size
                         val activePhotoIdx = if (totalPhotos > 0) {
                             config.activePhotoIndex.coerceIn(0, totalPhotos - 1)
                         } else 0
+
+                        // Dynamic Color (Palette API) from active photo or Spotify cover art
+                        val dynAccent = com.momentbox.app.media.DynamicColorEngine.resolveAccent(
+                            context = context,
+                            config = config,
+                            palette = palette
+                        )
+                        val effectiveDotColor = dynAccent?.accentHex ?: palette.dotActiveHex
+                        val effectiveDividerColor = dynAccent?.borderHex ?: palette.dividerHex
+                        val effectiveSpotifyDotColor = dynAccent?.accentHex ?: palette.spotifyHex
 
                         // Full 1280px 32-bit ARGB_8888 HD photo delivered via FileProvider content:// URI!
                         val hdPhotoUri = PhotoProcessor.renderWidgetPhotoUri(context, config)
@@ -361,14 +373,15 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
 
                         val squareDots = palette == EditorialPalette.NOTHING || palette == EditorialPalette.TE_PAPER
                         val dotsBitmap = if (totalPhotos >= 2) {
-                            PhotoProcessor.renderDotsStrip(totalPhotos, activePhotoIdx, palette.dotActiveHex, square = squareDots)
+                            PhotoProcessor.renderDotsStrip(totalPhotos, activePhotoIdx, effectiveDotColor, square = squareDots)
                         } else null
 
                         val lyricSpannable = LyricsRepository.buildWidgetLyricSpannable(
                             media = media,
                             lyrics = if (config.lyricsEnabled) cachedLyrics else null,
                             palette = palette,
-                            lyricsEnabled = config.lyricsEnabled
+                            lyricsEnabled = config.lyricsEnabled,
+                            accentColorOverride = dynAccent?.lyricActiveHex
                         )
 
                         val layoutResId = layoutForArchetype(palette.archetype)
@@ -384,7 +397,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         // 1. Card & Archetype Structural Styling
                         views.setInt(R.id.widget_card_container, "setBackgroundResource", palette.cardRes)
                         views.setInt(R.id.widget_bottom_drawer_card, "setBackgroundResource", palette.cardRes)
-                        views.setInt(R.id.widget_caption_divider, "setBackgroundColor", palette.dividerHex)
+                        views.setInt(R.id.widget_caption_divider, "setBackgroundColor", effectiveDividerColor)
 
                         if (palette.archetype == ThemeArchetype.BENTO_MODULAR) {
                             views.setInt(R.id.widget_bento_left_pod, "setBackgroundResource", palette.cardRes)
@@ -592,7 +605,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
 
                         // 6. Spotify Row: Status Dot + Track Label + Prev / Play-Pause / Next
                         if (media.isActive) {
-                            views.setTextColor(R.id.widget_spotify_dot, palette.spotifyHex)
+                            views.setTextColor(R.id.widget_spotify_dot, effectiveSpotifyDotColor)
                             val sep = when (palette) {
                                 EditorialPalette.NOTHING, EditorialPalette.TE_PAPER -> " // "
                                 EditorialPalette.LEICA, EditorialPalette.LEICA_SILVER -> " — "
@@ -607,6 +620,9 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         } else {
                             views.setTextColor(R.id.widget_spotify_dot, palette.mutedHex)
                             views.setTextViewText(R.id.widget_track_label, "Ketuk untuk buka Spotify")
+                        }
+                        if (dynAccent != null) {
+                            views.setTextColor(R.id.widget_masthead_tag, effectiveDotColor)
                         }
                         views.setTextColor(R.id.widget_track_label, palette.mutedHex)
                         views.setOnClickPendingIntent(R.id.widget_spotify_open_area, spotifyOpenPending)

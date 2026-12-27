@@ -281,6 +281,12 @@ class MediaNotificationListener : NotificationListenerService() {
                     val hadPrevious = lastTrackKey.isNotEmpty()
                     lastTrackKey = trackKey
                     lastLyricRenderKey = ""
+                    val artMeta = overrideMetadata ?: controller?.metadata
+                    val artBmp = artMeta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                        ?: artMeta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                    if (artBmp != null) {
+                        PhotoProcessor.saveAlbumArt(this@MediaNotificationListener, artBmp)
+                    }
                     if (hadPrevious) {
                         stepAutoSlideWidgets(this@MediaNotificationListener, prefs)
                     }

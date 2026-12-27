@@ -267,9 +267,10 @@ object LyricsRepository {
         media: MediaPlaybackState,
         lyrics: TrackLyrics?,
         palette: EditorialPalette,
-        lyricsEnabled: Boolean
+        lyricsEnabled: Boolean,
+        accentColorOverride: Int? = null
     ): CharSequence {
-        val brightColor = palette.lyricActiveHex
+        val brightColor = accentColorOverride ?: palette.lyricActiveHex
         val pastColor = palette.textHex
         val dimColor = withAlpha(palette.textHex, if (palette.isLight) 0.40f else 0.46f)
         val mutedColor = palette.mutedHex
