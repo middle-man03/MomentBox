@@ -856,6 +856,7 @@ data class MediaPlaybackState(
     val isPlaying: Boolean = false,
     val title: String = "",
     val artist: String = "",
+    val album: String = "",
     val packageName: String = "",
     val durationMs: Long = 0L,
     val positionMs: Long = 0L,
@@ -881,6 +882,7 @@ data class MediaPlaybackState(
             isPlaying != other.isPlaying ||
             title != other.title ||
             artist != other.artist ||
+            album != other.album ||
             packageName != other.packageName ||
             durationMs != other.durationMs
         ) {
@@ -914,6 +916,7 @@ class WidgetPreferences(private val context: Context) {
         val MEDIA_PLAYING = booleanPreferencesKey("media_playing")
         val MEDIA_TITLE = stringPreferencesKey("media_title")
         val MEDIA_ARTIST = stringPreferencesKey("media_artist")
+        val MEDIA_ALBUM = stringPreferencesKey("media_album")
         val MEDIA_PACKAGE = stringPreferencesKey("media_package")
         val MEDIA_DURATION_MS = longPreferencesKey("media_duration_ms")
         val MEDIA_POSITION_MS = longPreferencesKey("media_position_ms")
@@ -954,6 +957,7 @@ class WidgetPreferences(private val context: Context) {
             isPlaying = prefs[Keys.MEDIA_PLAYING] ?: false,
             title = prefs[Keys.MEDIA_TITLE] ?: "",
             artist = prefs[Keys.MEDIA_ARTIST] ?: "",
+            album = prefs[Keys.MEDIA_ALBUM] ?: "",
             packageName = prefs[Keys.MEDIA_PACKAGE] ?: "",
             durationMs = prefs[Keys.MEDIA_DURATION_MS] ?: 0L,
             positionMs = prefs[Keys.MEDIA_POSITION_MS] ?: 0L,
@@ -1023,6 +1027,7 @@ class WidgetPreferences(private val context: Context) {
             prefs[Keys.MEDIA_PLAYING] = state.isPlaying
             prefs[Keys.MEDIA_TITLE] = state.title
             prefs[Keys.MEDIA_ARTIST] = state.artist
+            prefs[Keys.MEDIA_ALBUM] = state.album
             prefs[Keys.MEDIA_PACKAGE] = state.packageName
             prefs[Keys.MEDIA_DURATION_MS] = state.durationMs
             prefs[Keys.MEDIA_POSITION_MS] = state.positionMs

@@ -273,7 +273,7 @@ class MediaNotificationListener : NotificationListenerService() {
                     return@withLock
                 }
 
-                val trackKey = LyricsRepository.buildTrackKey(state.title, state.artist)
+                val trackKey = LyricsRepository.buildTrackKey(state.title, state.artist, state.durationMs)
                 val trackChanged = trackKey != lastTrackKey
                 val stateChanged = forceWidgetUpdate || trackChanged || state.hasMeaningfulChangeFrom(lastSnapshotState)
 
@@ -295,14 +295,16 @@ class MediaNotificationListener : NotificationListenerService() {
                 }
 
                 // Fetch & cache LRCLIB lyrics asynchronously on a separate coroutine
-                if (LyricsRepository.shouldAttemptFetch(this@MediaNotificationListener, state.title, state.artist)) {
+                if (LyricsRepository.shouldAttemptFetch(this@MediaNotificationListener, state.title, state.artist, state.durationMs)) {
                     val fetchTitle = state.title
                     val fetchArtist = state.artist
+                    val fetchDur = state.durationMs
                     scope.launch {
                         val fetched = LyricsRepository.getOrFetch(
                             this@MediaNotificationListener,
                             fetchTitle,
-                            fetchArtist
+                            fetchArtist,
+                            fetchDur
                         )
                         if (fetched != null && (fetched.hasSynced || fetched.hasPlain)) {
                             lastLyricRenderKey = ""
@@ -347,7 +349,7 @@ class MediaNotificationListener : NotificationListenerService() {
                 val media = if (liveState != null) {
                     snapshotMutex.withLock {
                         val prev = prefs.getMediaState()
-                        val trackKey = LyricsRepository.buildTrackKey(liveState.title, liveState.artist)
+                        val trackKey = LyricsRepository.buildTrackKey(liveState.title, liveState.artist, liveState.durationMs)
                         val trackChanged = liveState.isActive && trackKey != lastTrackKey
 
                         if (trackChanged) {
@@ -387,21 +389,25 @@ class MediaNotificationListener : NotificationListenerService() {
                     val lyrics = LyricsRepository.getCachedOnly(
                         this@MediaNotificationListener,
                         media.title,
-                        media.artist
+                        media.artist,
+                        media.durationMs
                     )
                     if (lyrics == null && LyricsRepository.shouldAttemptFetch(
                             this@MediaNotificationListener,
                             media.title,
-                            media.artist
+                            media.artist,
+                            media.durationMs
                         )
                     ) {
                         val fetchTitle = media.title
                         val fetchArtist = media.artist
+                        val fetchDur = media.durationMs
                         launch {
                             val fetched = LyricsRepository.getOrFetch(
                                 this@MediaNotificationListener,
                                 fetchTitle,
-                                fetchArtist
+                                fetchArtist,
+                                fetchDur
                             )
                             if (fetched != null && (fetched.hasSynced || fetched.hasPlain)) {
                                 lastLyricRenderKey = ""
@@ -502,20 +508,26 @@ class MediaNotificationListener : NotificationListenerService() {
             val artist = artistRaw.ifBlank {
                 if (isSpotifyPackage(controller.packageName)) "Spotify" else "Media"
             }
+            val album = meta?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
             val durationMs = (meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
             val stateCode = playback?.state ?: PlaybackState.STATE_NONE
+            val isBuffering = stateCode == PlaybackState.STATE_BUFFERING
             val isPlaying = isPlayingOrBuffering(stateCode)
             val isActive = title.isNotBlank()
             val rawPos = (playback?.position ?: 0L).coerceAtLeast(0L)
-            val posUpdateElapsed = playback?.lastPositionUpdateTime?.takeIf { it > 0L }
-                ?: SystemClock.elapsedRealtime()
-            val speed = playback?.playbackSpeed?.takeIf { it > 0f } ?: 1.0f
+            val posUpdateElapsed = if (isBuffering) {
+                0L
+            } else {
+                playback?.lastPositionUpdateTime?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
+            }
+            val speed = if (isBuffering) 0f else (playback?.playbackSpeed?.takeIf { it > 0f } ?: 1.0f)
 
             return MediaPlaybackState(
                 isActive = isActive,
                 isPlaying = isPlaying,
                 title = title,
                 artist = artist,
+                album = album,
                 packageName = controller.packageName,
                 durationMs = durationMs,
                 positionMs = rawPos,
@@ -586,7 +598,7 @@ class MediaNotificationListener : NotificationListenerService() {
 
                     val liveState = readLiveMediaState(appCtx) ?: break
                     val prev = prefs.getMediaState()
-                    val trackKey = LyricsRepository.buildTrackKey(liveState.title, liveState.artist)
+                    val trackKey = LyricsRepository.buildTrackKey(liveState.title, liveState.artist, liveState.durationMs)
                     val trackChanged = liveState.isActive && trackKey != lastFallbackTrackKey
 
                     if (trackChanged) {
@@ -615,12 +627,13 @@ class MediaNotificationListener : NotificationListenerService() {
                     val includeProgressBar = config.palette == EditorialPalette.BRAUN ||
                         config.palette == EditorialPalette.RAMS_SNOW
                     if (config.lyricsEnabled) {
-                        val lyrics = LyricsRepository.getCachedOnly(appCtx, liveState.title, liveState.artist)
-                        if (lyrics == null && LyricsRepository.shouldAttemptFetch(appCtx, liveState.title, liveState.artist)) {
+                        val lyrics = LyricsRepository.getCachedOnly(appCtx, liveState.title, liveState.artist, liveState.durationMs)
+                        if (lyrics == null && LyricsRepository.shouldAttemptFetch(appCtx, liveState.title, liveState.artist, liveState.durationMs)) {
                             val t = liveState.title
                             val a = liveState.artist
+                            val d = liveState.durationMs
                             launch {
-                                val fetched = LyricsRepository.getOrFetch(appCtx, t, a)
+                                val fetched = LyricsRepository.getOrFetch(appCtx, t, a, d)
                                 if (fetched != null && (fetched.hasSynced || fetched.hasPlain)) {
                                     lastFallbackRenderKey = ""
                                     MomentBoxWidgetProvider.requestDirectUpdate(appCtx)

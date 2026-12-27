@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -455,7 +456,7 @@ private fun WidgetStudioScreen(
     LaunchedEffect(mediaState.title, mediaState.artist, mediaState.isActive) {
         if (mediaState.isActive && mediaState.title.isNotBlank()) {
             activeLyrics = withContext(Dispatchers.IO) {
-                LyricsRepository.getOrFetch(context, mediaState.title, mediaState.artist)
+                LyricsRepository.getOrFetch(context, mediaState.title, mediaState.artist, mediaState.durationMs)
             }
         } else {
             activeLyrics = null
@@ -2142,17 +2143,47 @@ private fun SpotifyHyperOsScreen(mediaState: MediaPlaybackState) {
     }
     var cachedLyrics by remember { mutableStateOf<TrackLyrics?>(null) }
     var isFetchingLyrics by remember { mutableStateOf(false) }
+    var isSwitchingVersion by remember { mutableStateOf(false) }
+    var versionHint by remember { mutableStateOf<String?>(null) }
+    var liveLyricLine by remember { mutableStateOf("") }
 
-    LaunchedEffect(mediaState.title, mediaState.artist, mediaState.isActive) {
+    LaunchedEffect(mediaState.title, mediaState.artist, mediaState.durationMs, mediaState.isActive) {
         hasNotifAccess = MediaNotificationListener.isNotificationAccessEnabled(context)
+        versionHint = null
         if (mediaState.isActive && mediaState.title.isNotBlank()) {
             isFetchingLyrics = true
             cachedLyrics = withContext(Dispatchers.IO) {
-                LyricsRepository.getOrFetch(context, mediaState.title, mediaState.artist)
+                LyricsRepository.getOrFetch(
+                    context,
+                    mediaState.title,
+                    mediaState.artist,
+                    mediaState.durationMs,
+                    mediaState.album
+                )
             }
             isFetchingLyrics = false
         } else {
             cachedLyrics = null
+            liveLyricLine = ""
+        }
+    }
+
+    // Live lyric line preview while on Spotify tab so user can sync offset in real time
+    LaunchedEffect(mediaState, cachedLyrics) {
+        val lyr = cachedLyrics
+        if (!mediaState.isActive || lyr == null || (!lyr.hasSynced && !lyr.hasPlain)) {
+            liveLyricLine = ""
+            return@LaunchedEffect
+        }
+        while (true) {
+            liveLyricLine = LyricsRepository.buildWidgetLyricSpannable(
+                media = mediaState,
+                lyrics = lyr,
+                palette = EditorialPalette.LEICA,
+                lyricsEnabled = true
+            ).toString()
+            if (!mediaState.isPlaying) break
+            kotlinx.coroutines.delay(450L)
         }
     }
 
@@ -2238,6 +2269,147 @@ private fun SpotifyHyperOsScreen(mediaState: MediaPlaybackState) {
             }
         }
 
+        if (mediaState.isActive && cachedLyrics != null && (cachedLyrics!!.hasSynced || cachedLyrics!!.hasPlain)) {
+            val lyr = cachedLyrics!!
+            val offsetSec = lyr.offsetMs / 1000.0
+            val offsetLabel = when {
+                lyr.offsetMs == 0L -> "Pas (0.0 dtk)"
+                lyr.offsetMs < 0L -> String.format(Locale.US, "%.1f dtk (lebih lambat)", offsetSec)
+                else -> String.format(Locale.US, "+%.1f dtk (lebih cepat)", offsetSec)
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Sinkronisasi Timing Lirik", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(offsetLabel, fontSize = 11.5.sp, color = Color(0xFFE5C787))
+                    }
+                    Text(
+                        "Lirik terlalu cepat? Tekan -2d / -0.5d untuk memperlambat (otomatis tersimpan khusus lagu ini).",
+                        fontSize = 11.5.sp,
+                        color = Color(0xFF94A3B8)
+                    )
+                    if (liveLyricLine.isNotBlank()) {
+                        Text(
+                            text = "♪ $liveLyricLine",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFFF8FAFC),
+                            maxLines = 2
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val applyOffset: (Long) -> Unit = { deltaMs ->
+                            scope.launch {
+                                val updated = withContext(Dispatchers.IO) {
+                                    if (deltaMs == 0L) {
+                                        LyricsRepository.resetTrackOffset(
+                                            context,
+                                            mediaState.title,
+                                            mediaState.artist,
+                                            mediaState.durationMs
+                                        )
+                                    } else {
+                                        LyricsRepository.adjustTrackOffset(
+                                            context,
+                                            mediaState.title,
+                                            mediaState.artist,
+                                            mediaState.durationMs,
+                                            deltaMs
+                                        )
+                                    }
+                                }
+                                if (updated != null) {
+                                    cachedLyrics = updated
+                                    MomentBoxWidgetProvider.requestDirectUpdate(context)
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = { applyOffset(-2000L) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("-2d", fontSize = 12.sp) }
+
+                        OutlinedButton(
+                            onClick = { applyOffset(-500L) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("-0.5d", fontSize = 12.sp) }
+
+                        OutlinedButton(
+                            onClick = { applyOffset(0L) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("0d", fontSize = 12.sp) }
+
+                        OutlinedButton(
+                            onClick = { applyOffset(500L) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("+0.5d", fontSize = 12.sp) }
+
+                        OutlinedButton(
+                            onClick = { applyOffset(2000L) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("+2d", fontSize = 12.sp) }
+                    }
+
+                    OutlinedButton(
+                        enabled = !isSwitchingVersion,
+                        onClick = {
+                            scope.launch {
+                                isSwitchingVersion = true
+                                val (switched, total) = withContext(Dispatchers.IO) {
+                                    LyricsRepository.fetchAlternativeVersion(
+                                        context,
+                                        mediaState.title,
+                                        mediaState.artist,
+                                        mediaState.durationMs,
+                                        mediaState.album
+                                    )
+                                }
+                                isSwitchingVersion = false
+                                if (switched != null) {
+                                    cachedLyrics = switched
+                                    versionHint = if (total > 1) {
+                                        "Beralih ke versi ${switched.versionIndex + 1} dari $total"
+                                    } else {
+                                        "Hanya ada 1 versi lirik — geser dengan tombol - / + di atas"
+                                    }
+                                    MomentBoxWidgetProvider.requestDirectUpdate(context)
+                                } else {
+                                    versionHint = "Gagal memuat versi lain (cek koneksi internet)"
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (isSwitchingVersion) "Mencari versi lirik lain..." else "Coba Versi Timing Lirik Lain (LRCLIB)",
+                            fontSize = 12.5.sp
+                        )
+                    }
+                    if (!versionHint.isNullOrBlank()) {
+                        Text(versionHint!!, fontSize = 11.5.sp, color = Color(0xFF93C5FD))
+                    }
+                }
+            }
+        }
+
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
@@ -2277,7 +2449,13 @@ private fun SpotifyHyperOsScreen(mediaState: MediaPlaybackState) {
                     scope.launch {
                         isFetchingLyrics = true
                         cachedLyrics = withContext(Dispatchers.IO) {
-                            LyricsRepository.getOrFetch(context, mediaState.title, mediaState.artist)
+                            LyricsRepository.getOrFetch(
+                                context,
+                                mediaState.title,
+                                mediaState.artist,
+                                mediaState.durationMs,
+                                mediaState.album
+                            )
                         }
                         isFetchingLyrics = false
                         MomentBoxWidgetProvider.requestDirectUpdate(context)
