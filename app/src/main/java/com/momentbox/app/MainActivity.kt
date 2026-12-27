@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MusicNote
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -115,6 +117,7 @@ import com.momentbox.app.data.EditorialPalette
 import com.momentbox.app.data.MediaPlaybackState
 import com.momentbox.app.data.MomentEntity
 import com.momentbox.app.data.NoteEntity
+import com.momentbox.app.data.OfflineBackupManager
 import com.momentbox.app.data.QuoteAlign
 import com.momentbox.app.data.ReminderEntity
 import com.momentbox.app.data.ThemeArchetype
@@ -3152,6 +3155,99 @@ private fun MomentsTimelineScreen(
                 }
             }
         }
+
+        // Offline 1-File Backup & Restore Card
+        var isBackupBusy by remember { mutableStateOf(false) }
+        var backupStatusMsg by remember { mutableStateOf<String?>(null) }
+
+        val backupLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("application/zip")
+        ) { uri: Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    isBackupBusy = true
+                    backupStatusMsg = "Menyimpan backup..."
+                    val res = OfflineBackupManager.exportToUri(context, uri)
+                    isBackupBusy = false
+                    res.onSuccess { s ->
+                        val msg = "Backup sukses: ${s.momentsCount} momen, ${s.notesCount} catatan, ${s.remindersCount} tugas, ${s.photosCount} foto"
+                        backupStatusMsg = msg
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }.onFailure { err ->
+                        val msg = "Backup gagal: ${err.message ?: "error"}"
+                        backupStatusMsg = msg
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        val restoreLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument()
+        ) { uri: Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    isBackupBusy = true
+                    backupStatusMsg = "Memulihkan backup..."
+                    val res = OfflineBackupManager.importFromUri(context, uri)
+                    isBackupBusy = false
+                    res.onSuccess { s ->
+                        val msg = "Restore sukses: +${s.momentsCount} momen, +${s.notesCount} catatan, +${s.remindersCount} tugas, ${s.photosCount} foto"
+                        backupStatusMsg = msg
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }.onFailure { err ->
+                        val msg = "Restore gagal: ${err.message ?: "file tidak valid"}"
+                        backupStatusMsg = msg
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Backup & Restore Offline (1 File)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Simpan semua Momen, Catatan, Tugas, setting widget, dan foto ke 1 file .zip di HP — aman buat pindah HP atau install ulang.",
+                    fontSize = 11.5.sp,
+                    color = Color(0xFF94A3B8)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { backupLauncher.launch(OfflineBackupManager.suggestedFileName()) },
+                        enabled = !isBackupBusy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Backup (.zip)", fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { restoreLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        enabled = !isBackupBusy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Restore (.zip)", fontSize = 12.sp)
+                    }
+                }
+                if (isBackupBusy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                backupStatusMsg?.let { msg ->
+                    Text(msg, fontSize = 11.5.sp, color = Color(0xFFE5C787))
+                }
+            }
+        }
     }
 }
 
@@ -3172,8 +3268,15 @@ private fun ExportStudioScreen(
     var previewPhotoBmp by remember { mutableStateOf<Bitmap?>(null) }
     var isExporting by remember { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            StoryExporter.ensureFontsLoaded(context)
+        }
+    }
+
     LaunchedEffect(initialSession.initialPhotoFile?.absolutePath, customPhotoUri) {
         val loaded = withContext(Dispatchers.IO) {
+            StoryExporter.ensureFontsLoaded(context)
             val uri = customPhotoUri
             if (uri != null) {
                 StoryExporter.decodePhotoFromUri(context, uri, maxDim = 1440)
