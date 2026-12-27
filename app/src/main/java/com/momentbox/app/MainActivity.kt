@@ -526,6 +526,7 @@ private fun MomentBoxRoot(
                             countdowns = countdowns,
                             expenses = expenses,
                             hubPrefs = hubPrefs,
+                            initialSubTab = if (externalNavTrigger > 0 && externalTab == 3) 2 else 0,
                             onAddExpense = { title, cat, amount ->
                                 app.database.expenseDao().insert(
                                     ExpenseEntity(title = title, category = cat, amount = amount)

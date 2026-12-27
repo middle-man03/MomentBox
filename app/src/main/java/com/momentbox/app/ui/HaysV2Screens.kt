@@ -759,6 +759,7 @@ fun HaysProductiveScreen(
     countdowns: List<CountdownEntity>,
     expenses: List<ExpenseEntity>,
     hubPrefs: HaysHubPreferences,
+    initialSubTab: Int = 0,
     onAddExpense: suspend (String, String, Long) -> Unit,
     onDeleteExpense: suspend (Long) -> Unit,
     onAddCountdown: suspend (String, Long) -> Unit,
@@ -771,7 +772,7 @@ fun HaysProductiveScreen(
     val borderCol = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     val mutedCol = MaterialTheme.colorScheme.onSurfaceVariant
 
-    var subTab by remember { mutableIntStateOf(0) } // 0=Fokus, 1=Keuangan, 2=Tugas & H-N, 3=Spotify
+    var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab.coerceIn(0, 3)) } // 0=Fokus, 1=Keuangan, 2=Tugas & H-N, 3=Spotify
     var showExpenseDialog by remember { mutableStateOf(false) }
     var showCountdownDialog by remember { mutableStateOf(false) }
     var clockTick by remember { mutableLongStateOf(System.currentTimeMillis()) }

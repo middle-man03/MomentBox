@@ -686,12 +686,32 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                             }
                         }
 
-                        // 5. Word-by-Word Lyrics + Tasks/Notes Toggle Pill
+                        // 5. Word-by-Word Lyrics / Smart Hub Summary + Tasks/Notes Toggle Pill
                         views.setTextViewText(R.id.widget_lyric_text, lyricSpannable)
                         views.setOnClickPendingIntent(
                             R.id.widget_lyric_text,
-                            openAppPendingIntent(context, tab = 2, subTab = null, reqOffset = 30 + widgetId, widgetId = widgetId)
+                            openAppPendingIntent(
+                                context,
+                                tab = if (media.isActive) 3 else 0,
+                                subTab = null,
+                                reqOffset = 30 + widgetId,
+                                widgetId = widgetId
+                            )
                         )
+                        views.setOnClickPendingIntent(
+                            R.id.widget_masthead_tag,
+                            openAppPendingIntent(context, tab = 4, subTab = null, reqOffset = 50 + widgetId, widgetId = widgetId)
+                        )
+                        if (palette == EditorialPalette.NOTHING || palette == EditorialPalette.TE_PAPER) {
+                            views.setOnClickPendingIntent(
+                                R.id.widget_hub_temp_big,
+                                openAppPendingIntent(context, tab = 4, subTab = null, reqOffset = 60 + widgetId, widgetId = widgetId)
+                            )
+                            views.setOnClickPendingIntent(
+                                R.id.widget_hub_cd_big,
+                                openAppPendingIntent(context, tab = 3, subTab = DrawerTab.TASKS.id, reqOffset = 70 + widgetId, widgetId = widgetId)
+                            )
+                        }
 
                         val arrow = if (config.drawerOpen) "▴" else "▾"
                         val pillLabel = if (palette.archetype == ThemeArchetype.EDITORIAL) {
@@ -977,7 +997,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                 addBtnId,
                 openAppPendingIntent(
                     context,
-                    tab = 1,
+                    tab = 3,
                     subTab = activeTab.id,
                     reqOffset = 1830 + widgetId + (if (isTasksTab) 0 else 25)
                 )
@@ -992,7 +1012,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                     views.setTextColor(emptyId, palette.mutedHex)
                     views.setOnClickPendingIntent(
                         emptyId,
-                        openAppPendingIntent(context, tab = 1, subTab = DrawerTab.TASKS.id, reqOffset = 1860 + widgetId)
+                        openAppPendingIntent(context, tab = 3, subTab = DrawerTab.TASKS.id, reqOffset = 1860 + widgetId)
                     )
                     for (rId in taskRowIds) views.setViewVisibility(rId, View.GONE)
                     return
@@ -1051,7 +1071,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                     views.setTextColor(emptyId, palette.mutedHex)
                     views.setOnClickPendingIntent(
                         emptyId,
-                        openAppPendingIntent(context, tab = 1, subTab = DrawerTab.NOTES.id, reqOffset = 1880 + widgetId)
+                        openAppPendingIntent(context, tab = 3, subTab = DrawerTab.NOTES.id, reqOffset = 1880 + widgetId)
                     )
                     for (nId in noteRowIds) views.setViewVisibility(nId, View.GONE)
                     return
@@ -1080,7 +1100,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         noteRowIds[slot],
                         openAppPendingIntent(
                             context,
-                            tab = 1,
+                            tab = 3,
                             subTab = DrawerTab.NOTES.id,
                             reqOffset = 2200 + (widgetId * 10) + slot + if (isInline) 0 else 5
                         )

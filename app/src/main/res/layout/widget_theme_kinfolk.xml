@@ -211,18 +211,8 @@
             </LinearLayout>
         </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/widget_inline_drawer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:visibility="gone" />
+        <include layout="@layout/widget_part_inline_drawer" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/widget_bottom_drawer_card"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:visibility="gone" />
+    <include layout="@layout/widget_part_bottom_drawer" />
 </LinearLayout>
