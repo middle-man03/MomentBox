@@ -976,7 +976,10 @@ private fun WidgetStudioScreen(
                                 songArtist = mediaState.artist,
                                 lyricLine = lyricStr,
                                 photoFile = photoFile,
-                                dynamicAccent = dynAccent
+                                dynamicAccent = dynAccent,
+                                zoom = resolved.zoom,
+                                panX = resolved.panX,
+                                panY = resolved.panY
                             )
                             val savedGallery = StoryExporter.saveStoryToGallery(context, bmp)
                             val shared = StoryExporter.shareStoryPng(context, bmp)
