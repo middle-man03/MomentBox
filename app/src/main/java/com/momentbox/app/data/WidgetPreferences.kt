@@ -2,6 +2,7 @@ package com.momentbox.app.data
 
 import android.content.Context
 import android.os.SystemClock
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -13,6 +14,8 @@ import com.momentbox.app.R
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.dataStore by preferencesDataStore(name = "momentbox_prefs")
 
@@ -923,7 +926,9 @@ class WidgetPreferences(private val context: Context) {
         val MEDIA_POS_ELAPSED_MS = longPreferencesKey("media_pos_elapsed_ms")
     }
 
-    val configFlow: Flow<WidgetConfig> = context.dataStore.data.map { prefs ->
+    private fun widgetConfigKey(widgetId: Int) = stringPreferencesKey("widget_cfg_$widgetId")
+
+    private fun readGlobalConfig(prefs: Preferences): WidgetConfig {
         val files = prefs[Keys.PHOTO_FILES]
             ?.split("|")
             ?.map { it.trim() }
@@ -933,7 +938,7 @@ class WidgetPreferences(private val context: Context) {
         val rawIdx = prefs[Keys.ACTIVE_PHOTO_INDEX] ?: 0
         val safeIdx = if (files.isEmpty()) 0 else rawIdx.coerceIn(0, files.lastIndex)
 
-        WidgetConfig(
+        return WidgetConfig(
             quote = prefs[Keys.QUOTE] ?: "Lari sebentar, pulang waras",
             quoteAlign = QuoteAlign.fromId(prefs[Keys.QUOTE_ALIGN]),
             palette = EditorialPalette.fromId(prefs[Keys.PALETTE]),
@@ -949,6 +954,86 @@ class WidgetPreferences(private val context: Context) {
             drawerOpen = prefs[Keys.DRAWER_OPEN] ?: false,
             drawerTab = DrawerTab.fromId(prefs[Keys.DRAWER_TAB])
         )
+    }
+
+    private fun encodeConfigJson(config: WidgetConfig): String {
+        val cleanFiles = config.photoFiles.map { it.trim() }.filter { it.isNotEmpty() }
+        val safeIdx = if (cleanFiles.isEmpty()) 0 else config.activePhotoIndex.coerceIn(0, cleanFiles.lastIndex)
+        val filesArr = JSONArray()
+        for (f in cleanFiles) filesArr.put(f)
+        return JSONObject().apply {
+            put("quote", config.quote.take(72))
+            put("quoteAlign", config.quoteAlign.id)
+            put("palette", config.palette.id)
+            put("zoom", config.zoom.coerceIn(1.0f, 2.0f).toDouble())
+            put("panX", config.panX.coerceIn(0f, 1f).toDouble())
+            put("panY", config.panY.coerceIn(0f, 1f).toDouble())
+            put("dimPercent", config.dimPercent.coerceIn(0, 65))
+            put("photoFiles", filesArr)
+            put("hasCustomPhoto", cleanFiles.isNotEmpty() || config.hasCustomPhoto)
+            put("activePhotoIndex", safeIdx)
+            put("autoSlideOnTrack", config.autoSlideOnTrack)
+            put("lyricsEnabled", config.lyricsEnabled)
+            put("drawerOpen", config.drawerOpen)
+            put("drawerTab", config.drawerTab.id)
+        }.toString()
+    }
+
+    private fun decodeConfigJson(raw: String?, fallback: WidgetConfig): WidgetConfig {
+        if (raw.isNullOrBlank()) return fallback
+        return try {
+            val obj = JSONObject(raw)
+            val arr = obj.optJSONArray("photoFiles")
+            val files = if (arr != null) {
+                val list = ArrayList<String>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i, "").trim()
+                    if (s.isNotEmpty()) list.add(s)
+                }
+                list
+            } else {
+                fallback.photoFiles
+            }
+            val safeIdx = if (files.isEmpty()) 0 else obj.optInt("activePhotoIndex", 0).coerceIn(0, files.lastIndex)
+            WidgetConfig(
+                quote = obj.optString("quote", fallback.quote),
+                quoteAlign = QuoteAlign.fromId(obj.optString("quoteAlign", fallback.quoteAlign.id)),
+                palette = EditorialPalette.fromId(obj.optString("palette", fallback.palette.id)),
+                zoom = obj.optDouble("zoom", fallback.zoom.toDouble()).toFloat().coerceIn(1.0f, 2.0f),
+                panX = obj.optDouble("panX", fallback.panX.toDouble()).toFloat().coerceIn(0f, 1f),
+                panY = obj.optDouble("panY", fallback.panY.toDouble()).toFloat().coerceIn(0f, 1f),
+                dimPercent = obj.optInt("dimPercent", fallback.dimPercent).coerceIn(0, 65),
+                hasCustomPhoto = files.isNotEmpty() || obj.optBoolean("hasCustomPhoto", fallback.hasCustomPhoto),
+                photoFiles = files,
+                activePhotoIndex = safeIdx,
+                autoSlideOnTrack = obj.optBoolean("autoSlideOnTrack", fallback.autoSlideOnTrack),
+                lyricsEnabled = obj.optBoolean("lyricsEnabled", fallback.lyricsEnabled),
+                drawerOpen = obj.optBoolean("drawerOpen", fallback.drawerOpen),
+                drawerTab = DrawerTab.fromId(obj.optString("drawerTab", fallback.drawerTab.id))
+            )
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+
+    val configFlow: Flow<WidgetConfig> = context.dataStore.data.map { prefs ->
+        readGlobalConfig(prefs)
+    }
+
+    fun configFlowForWidget(widgetId: Int?): Flow<WidgetConfig> = context.dataStore.data.map { prefs ->
+        val fallback = readGlobalConfig(prefs)
+        if (widgetId == null || widgetId <= 0) {
+            fallback
+        } else {
+            decodeConfigJson(prefs[widgetConfigKey(widgetId)], fallback)
+        }
+    }
+
+    fun allWidgetConfigsFlow(widgetIds: List<Int>): Flow<Map<Int, WidgetConfig>> = context.dataStore.data.map { prefs ->
+        val fallback = readGlobalConfig(prefs)
+        widgetIds.associateWith { id ->
+            decodeConfigJson(prefs[widgetConfigKey(id)], fallback)
+        }
     }
 
     val mediaFlow: Flow<MediaPlaybackState> = context.dataStore.data.map { prefs ->
@@ -967,57 +1052,101 @@ class WidgetPreferences(private val context: Context) {
 
     suspend fun getConfig(): WidgetConfig = configFlow.first()
 
+    suspend fun getConfigForWidget(widgetId: Int?): WidgetConfig = configFlowForWidget(widgetId).first()
+
     suspend fun getMediaState(): MediaPlaybackState = mediaFlow.first()
 
     suspend fun saveConfig(config: WidgetConfig) {
-        context.dataStore.edit { prefs ->
-            val cleanFiles = config.photoFiles.map { it.trim() }.filter { it.isNotEmpty() }
-            val safeIdx = if (cleanFiles.isEmpty()) 0 else config.activePhotoIndex.coerceIn(0, cleanFiles.lastIndex)
-            prefs[Keys.QUOTE] = config.quote.take(72)
-            prefs[Keys.QUOTE_ALIGN] = config.quoteAlign.id
-            prefs[Keys.PALETTE] = config.palette.id
-            prefs[Keys.ZOOM] = config.zoom.coerceIn(1.0f, 2.0f)
-            prefs[Keys.PAN_X] = config.panX.coerceIn(0f, 1f)
-            prefs[Keys.PAN_Y] = config.panY.coerceIn(0f, 1f)
-            prefs[Keys.DIM_PERCENT] = config.dimPercent.coerceIn(0, 65)
-            prefs[Keys.PHOTO_FILES] = cleanFiles.joinToString("|")
-            prefs[Keys.HAS_CUSTOM_PHOTO] = cleanFiles.isNotEmpty() || config.hasCustomPhoto
-            prefs[Keys.ACTIVE_PHOTO_INDEX] = safeIdx
-            prefs[Keys.AUTO_SLIDE_ON_TRACK] = config.autoSlideOnTrack
-            prefs[Keys.LYRICS_ENABLED] = config.lyricsEnabled
-            prefs[Keys.DRAWER_OPEN] = config.drawerOpen
-            prefs[Keys.DRAWER_TAB] = config.drawerTab.id
-        }
+        saveConfigForWidget(null, config)
     }
 
-    suspend fun stepPhoto(delta: Int) {
+    suspend fun saveConfigForWidget(widgetId: Int?, config: WidgetConfig) {
         context.dataStore.edit { prefs ->
-            val files = prefs[Keys.PHOTO_FILES]
-                ?.split("|")
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                .orEmpty()
-            if (files.size >= 2) {
-                val cur = (prefs[Keys.ACTIVE_PHOTO_INDEX] ?: 0).coerceIn(0, files.lastIndex)
-                val next = ((cur + delta) % files.size + files.size) % files.size
-                prefs[Keys.ACTIVE_PHOTO_INDEX] = next
+            if (widgetId != null && widgetId > 0) {
+                prefs[widgetConfigKey(widgetId)] = encodeConfigJson(config)
+            } else {
+                val cleanFiles = config.photoFiles.map { it.trim() }.filter { it.isNotEmpty() }
+                val safeIdx = if (cleanFiles.isEmpty()) 0 else config.activePhotoIndex.coerceIn(0, cleanFiles.lastIndex)
+                prefs[Keys.QUOTE] = config.quote.take(72)
+                prefs[Keys.QUOTE_ALIGN] = config.quoteAlign.id
+                prefs[Keys.PALETTE] = config.palette.id
+                prefs[Keys.ZOOM] = config.zoom.coerceIn(1.0f, 2.0f)
+                prefs[Keys.PAN_X] = config.panX.coerceIn(0f, 1f)
+                prefs[Keys.PAN_Y] = config.panY.coerceIn(0f, 1f)
+                prefs[Keys.DIM_PERCENT] = config.dimPercent.coerceIn(0, 65)
+                prefs[Keys.PHOTO_FILES] = cleanFiles.joinToString("|")
+                prefs[Keys.HAS_CUSTOM_PHOTO] = cleanFiles.isNotEmpty() || config.hasCustomPhoto
+                prefs[Keys.ACTIVE_PHOTO_INDEX] = safeIdx
+                prefs[Keys.AUTO_SLIDE_ON_TRACK] = config.autoSlideOnTrack
+                prefs[Keys.LYRICS_ENABLED] = config.lyricsEnabled
+                prefs[Keys.DRAWER_OPEN] = config.drawerOpen
+                prefs[Keys.DRAWER_TAB] = config.drawerTab.id
             }
         }
     }
 
-    suspend fun toggleDrawer(): Boolean {
+    suspend fun stepPhoto(delta: Int) {
+        stepPhotoForWidget(null, delta)
+    }
+
+    suspend fun stepPhotoForWidget(widgetId: Int?, delta: Int) {
+        context.dataStore.edit { prefs ->
+            val fallback = readGlobalConfig(prefs)
+            if (widgetId != null && widgetId > 0) {
+                val current = decodeConfigJson(prefs[widgetConfigKey(widgetId)], fallback)
+                if (current.photoFiles.size >= 2) {
+                    val cur = current.activePhotoIndex.coerceIn(0, current.photoFiles.lastIndex)
+                    val next = ((cur + delta) % current.photoFiles.size + current.photoFiles.size) % current.photoFiles.size
+                    prefs[widgetConfigKey(widgetId)] = encodeConfigJson(current.copy(activePhotoIndex = next))
+                }
+            } else {
+                val files = fallback.photoFiles
+                if (files.size >= 2) {
+                    val cur = fallback.activePhotoIndex.coerceIn(0, files.lastIndex)
+                    val next = ((cur + delta) % files.size + files.size) % files.size
+                    prefs[Keys.ACTIVE_PHOTO_INDEX] = next
+                }
+            }
+        }
+    }
+
+    suspend fun toggleDrawer(): Boolean = toggleDrawerForWidget(null)
+
+    suspend fun toggleDrawerForWidget(widgetId: Int?): Boolean {
         var nowOpen = false
         context.dataStore.edit { prefs ->
-            nowOpen = !(prefs[Keys.DRAWER_OPEN] ?: false)
-            prefs[Keys.DRAWER_OPEN] = nowOpen
+            val fallback = readGlobalConfig(prefs)
+            if (widgetId != null && widgetId > 0) {
+                val current = decodeConfigJson(prefs[widgetConfigKey(widgetId)], fallback)
+                nowOpen = !current.drawerOpen
+                prefs[widgetConfigKey(widgetId)] = encodeConfigJson(current.copy(drawerOpen = nowOpen))
+            } else {
+                nowOpen = !(prefs[Keys.DRAWER_OPEN] ?: false)
+                prefs[Keys.DRAWER_OPEN] = nowOpen
+            }
         }
         return nowOpen
     }
 
-    suspend fun setDrawerTab(tab: DrawerTab) {
+    suspend fun setDrawerTab(tab: DrawerTab) = setDrawerTabForWidget(null, tab)
+
+    suspend fun setDrawerTabForWidget(widgetId: Int?, tab: DrawerTab) {
         context.dataStore.edit { prefs ->
-            prefs[Keys.DRAWER_OPEN] = true
-            prefs[Keys.DRAWER_TAB] = tab.id
+            val fallback = readGlobalConfig(prefs)
+            if (widgetId != null && widgetId > 0) {
+                val current = decodeConfigJson(prefs[widgetConfigKey(widgetId)], fallback)
+                prefs[widgetConfigKey(widgetId)] = encodeConfigJson(current.copy(drawerOpen = true, drawerTab = tab))
+            } else {
+                prefs[Keys.DRAWER_OPEN] = true
+                prefs[Keys.DRAWER_TAB] = tab.id
+            }
+        }
+    }
+
+    suspend fun removeWidgetConfig(widgetId: Int) {
+        if (widgetId <= 0) return
+        context.dataStore.edit { prefs ->
+            prefs.remove(widgetConfigKey(widgetId))
         }
     }
 
