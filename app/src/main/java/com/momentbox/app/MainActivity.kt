@@ -18,12 +18,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -119,6 +121,12 @@ import com.momentbox.app.data.ThemeArchetype
 import com.momentbox.app.data.WidgetConfig
 import com.momentbox.app.data.WidgetPreferences
 import com.momentbox.app.media.DynamicColorEngine
+import com.momentbox.app.media.ExportFont
+import com.momentbox.app.media.ExportFrameTone
+import com.momentbox.app.media.ExportQuotePos
+import com.momentbox.app.media.ExportStyleConfig
+import com.momentbox.app.media.ExportTemplate
+import com.momentbox.app.media.ExportTextColor
 import com.momentbox.app.media.LyricsRepository
 import com.momentbox.app.media.MediaNotificationListener
 import com.momentbox.app.media.PhotoProcessor
@@ -268,6 +276,7 @@ private fun MomentBoxRoot(
     val reminders by app.database.reminderDao().observeAll().collectAsState(initial = emptyList())
     val notes by app.database.noteDao().observeAll().collectAsState(initial = emptyList())
     val moments by app.database.momentDao().observeAll().collectAsState(initial = emptyList())
+    var exportSession by remember { mutableStateOf<ExportSession?>(null) }
 
     LaunchedEffect(loadedConfig != null, selectedWidgetId) {
         val cfg = loadedConfig ?: return@LaunchedEffect
@@ -290,6 +299,15 @@ private fun MomentBoxRoot(
 
     LaunchedEffect(mediaFlowState) {
         liveMediaOverride = null
+    }
+
+    val activeExport = exportSession
+    if (activeExport != null) {
+        ExportStudioScreen(
+            initialSession = activeExport,
+            onClose = { exportSession = null }
+        )
+        return
     }
 
     Scaffold(
@@ -367,6 +385,9 @@ private fun MomentBoxRoot(
                                     paletteId = cfg.effectivePalette().id
                                 )
                             )
+                        },
+                        onOpenExportStudio = { session ->
+                            exportSession = session
                         },
                         onToggleTaskFromPreview = { item ->
                             val updated = item.copy(isDone = !item.isDone)
@@ -500,6 +521,9 @@ private fun MomentBoxRoot(
                                 StoryExporter.deleteMomentPhoto(context, moment.photoFileName)
                             }
                             app.database.momentDao().deleteById(moment.id)
+                        },
+                        onOpenExportStudio = { session ->
+                            exportSession = session
                         }
                     )
                 }
@@ -522,6 +546,7 @@ private fun WidgetStudioScreen(
     mediaState: MediaPlaybackState,
     onSave: suspend (WidgetConfig) -> Unit,
     onSaveMoment: suspend (WidgetConfig, String, String) -> Unit,
+    onOpenExportStudio: (ExportSession) -> Unit,
     onToggleTaskFromPreview: suspend (ReminderEntity) -> Unit,
     onOpenTasksAndNotes: (DrawerTab) -> Unit
 ) {
@@ -951,47 +976,33 @@ private fun WidgetStudioScreen(
 
             OutlinedButton(
                 onClick = {
-                    scope.launch {
-                        val exported = withContext(Dispatchers.IO) {
-                            val resolved = draft.resolvedForNow(draft.photoFiles.size)
-                            val activePal = resolved.palette
-                            val activeFiles = PhotoProcessor.resolvePhotoFiles(context, resolved)
-                            val photoFile = activeFiles.getOrNull(
-                                resolved.activePhotoIndex.coerceIn(0, (activeFiles.size - 1).coerceAtLeast(0))
-                            )?.let { File(context.filesDir, it) }
-                            val dynAccent = DynamicColorEngine.resolveAccent(context, resolved, activePal)
-                            val lyricStr = if (mediaState.isActive) {
-                                LyricsRepository.buildWidgetLyricSpannable(
-                                    media = mediaState,
-                                    lyrics = activeLyrics,
-                                    palette = activePal,
-                                    lyricsEnabled = resolved.lyricsEnabled
-                                ).toString()
-                            } else ""
-                            val bmp = StoryExporter.renderStoryBitmap(
-                                context = context,
-                                palette = activePal,
+                    val resolved = draft.resolvedForNow(draft.photoFiles.size)
+                    val activeFiles = PhotoProcessor.resolvePhotoFiles(context, resolved)
+                    val photoFile = activeFiles.getOrNull(
+                        resolved.activePhotoIndex.coerceIn(0, (activeFiles.size - 1).coerceAtLeast(0))
+                    )?.let { File(context.filesDir, it) }
+                    val lyricStr = if (mediaState.isActive) {
+                        LyricsRepository.buildWidgetLyricSpannable(
+                            media = mediaState,
+                            lyrics = activeLyrics,
+                            palette = resolved.palette,
+                            lyricsEnabled = true
+                        ).toString()
+                    } else ""
+                    onOpenExportStudio(
+                        ExportSession(
+                            initialPhotoFile = photoFile,
+                            initialStyle = ExportStyleConfig(
                                 quote = resolved.quote,
+                                lyric = lyricStr,
                                 songTitle = mediaState.title,
                                 songArtist = mediaState.artist,
-                                lyricLine = lyricStr,
-                                photoFile = photoFile,
-                                dynamicAccent = dynAccent,
-                                zoom = resolved.zoom,
-                                panX = resolved.panX,
-                                panY = resolved.panY
+                                customDate = StoryExporter.defaultDateString(),
+                                showLyric = lyricStr.isNotBlank(),
+                                showSong = mediaState.title.isNotBlank()
                             )
-                            val savedGallery = StoryExporter.saveStoryToGallery(context, bmp)
-                            val shared = StoryExporter.shareStoryPng(context, bmp)
-                            bmp.recycle()
-                            savedGallery to shared
-                        }
-                        if (exported.first) {
-                            Toast.makeText(context, "Kartu 9:16 HD tersimpan di Galeri (Pictures/hays)!", Toast.LENGTH_SHORT).show()
-                        } else if (!exported.second) {
-                            Toast.makeText(context, "Gagal membuat kartu 9:16", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                        )
+                    )
                 },
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
@@ -2881,7 +2892,8 @@ private fun MomentsTimelineScreen(
     currentConfig: WidgetConfig,
     mediaState: MediaPlaybackState,
     onSaveMoment: suspend (lyricLine: String, noteText: String) -> Unit,
-    onDeleteMoment: suspend (MomentEntity) -> Unit
+    onDeleteMoment: suspend (MomentEntity) -> Unit,
+    onOpenExportStudio: (ExportSession) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -3104,26 +3116,22 @@ private fun MomentsTimelineScreen(
                         ) {
                             OutlinedButton(
                                 onClick = {
-                                    scope.launch {
-                                        val ok = withContext(Dispatchers.IO) {
-                                            val bmp = StoryExporter.renderStoryBitmap(
-                                                context = context,
-                                                palette = mPal,
+                                    val momentDateStr = SimpleDateFormat("dd MMM yyyy", Locale.US)
+                                        .format(Date(m.createdAtMillis))
+                                    onOpenExportStudio(
+                                        ExportSession(
+                                            initialPhotoFile = photoFile,
+                                            initialStyle = ExportStyleConfig(
                                                 quote = m.noteText.ifBlank { m.quoteText.ifBlank { currentConfig.quote } },
+                                                lyric = m.lyricSnippet,
                                                 songTitle = m.songTitle,
                                                 songArtist = m.songArtist,
-                                                lyricLine = m.lyricSnippet,
-                                                photoFile = photoFile
+                                                customDate = momentDateStr,
+                                                showLyric = m.lyricSnippet.isNotBlank(),
+                                                showSong = m.songTitle.isNotBlank()
                                             )
-                                            StoryExporter.saveStoryToGallery(context, bmp)
-                                            val shared = StoryExporter.shareStoryPng(context, bmp)
-                                            bmp.recycle()
-                                            shared
-                                        }
-                                        if (ok) {
-                                            Toast.makeText(context, "Kartu 9:16 HD siap dibagikan & tersimpan di Galeri!", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
+                                        )
+                                    )
                                 },
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
@@ -3146,4 +3154,333 @@ private fun MomentsTimelineScreen(
         }
     }
 }
+
+private data class ExportSession(
+    val initialPhotoFile: File?,
+    val initialStyle: ExportStyleConfig
+)
+
+@Composable
+private fun ExportStudioScreen(
+    initialSession: ExportSession,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var style by remember { mutableStateOf(initialSession.initialStyle) }
+    var customPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var previewPhotoBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var isExporting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialSession.initialPhotoFile?.absolutePath, customPhotoUri) {
+        val loaded = withContext(Dispatchers.IO) {
+            val uri = customPhotoUri
+            if (uri != null) {
+                StoryExporter.decodePhotoFromUri(context, uri, maxDim = 1440)
+            } else {
+                StoryExporter.decodePhotoFromFile(initialSession.initialPhotoFile, maxDim = 1440)
+            }
+        }
+        previewPhotoBmp = loaded
+    }
+
+    val previewCardBmp = remember(style, previewPhotoBmp) {
+        StoryExporter.renderStoryBitmap(
+            style = style,
+            sourcePhoto = previewPhotoBmp,
+            previewMode = true
+        )
+    }
+
+    val galleryPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            customPhotoUri = uri
+        }
+    }
+
+    fun runExport(alsoShare: Boolean) {
+        if (isExporting) return
+        scope.launch {
+            isExporting = true
+            val result = withContext(Dispatchers.IO) {
+                val fullSrc = customPhotoUri?.let {
+                    StoryExporter.decodePhotoFromUri(context, it, maxDim = 3200)
+                } ?: StoryExporter.decodePhotoFromFile(initialSession.initialPhotoFile, maxDim = 3200)
+                val finalBmp = StoryExporter.renderStoryBitmap(
+                    style = style,
+                    sourcePhoto = fullSrc,
+                    previewMode = false
+                )
+                fullSrc?.recycle()
+                val saved = StoryExporter.saveStoryToGallery(context, finalBmp)
+                val shared = if (alsoShare) StoryExporter.shareStoryPng(context, finalBmp) else false
+                finalBmp.recycle()
+                saved to shared
+            }
+            isExporting = false
+            if (result.first) {
+                Toast.makeText(
+                    context,
+                    if (alsoShare) "Tersimpan 2K PNG & membuka menu bagikan..." else "Kartu 2K PNG tersimpan di Galeri (Pictures/hays)!",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else if (!result.second) {
+                Toast.makeText(context, "Gagal menyimpan gambar 2K PNG", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    enabled = !isExporting,
+                    onClick = { runExport(alsoShare = false) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (isExporting) "Menyimpan..." else "Simpan 2K PNG", fontSize = 12.5.sp)
+                }
+                Button(
+                    enabled = !isExporting,
+                    onClick = { runExport(alsoShare = true) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Bagikan IG / WA", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Top bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable(onClick = onClose)
+                ) {
+                    Icon(Icons.Default.ChevronLeft, contentDescription = "Kembali")
+                    Text("Export Studio 9:16", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        galleryPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Foto Galeri", fontSize = 12.sp)
+                }
+            }
+
+            // Crisp 9:16 Live Preview
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    bitmap = previewCardBmp.asImageBitmap(),
+                    contentDescription = "Preview 9:16",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .width(230.dp)
+                        .aspectRatio(9f / 16f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .border(1.dp, Color(0xFF2B3242), RoundedCornerShape(18.dp))
+                )
+            }
+
+            // 10 Templates Selector
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("10 Referensi Desain", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ExportTemplate.entries) { tpl ->
+                            FilterChip(
+                                selected = style.template == tpl,
+                                onClick = { style = style.copy(template = tpl) },
+                                label = { Text("${tpl.code} · ${tpl.label}", fontSize = 12.sp) }
+                            )
+                        }
+                    }
+
+                    Text("Pilih Font (Literature IG Story)", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ExportFont.entries) { f ->
+                            FilterChip(
+                                selected = style.font == f,
+                                onClick = { style = style.copy(font = f) },
+                                label = { Text(f.label, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Sliders + Position + Tone + Text Color
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Ukuran Teks", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                            Text("${(style.textScale * 100).toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Slider(
+                            value = style.textScale,
+                            onValueChange = { style = style.copy(textScale = it) },
+                            valueRange = 0.75f..1.35f
+                        )
+                    }
+
+                    Column {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Gelap / Dim Latar", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                            Text("${(style.dimAlpha * 100).toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Slider(
+                            value = style.dimAlpha,
+                            onValueChange = { style = style.copy(dimAlpha = it) },
+                            valueRange = 0f..0.70f
+                        )
+                    }
+
+                    Text("Posisi Quote", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExportQuotePos.entries.forEach { pos ->
+                            FilterChip(
+                                selected = style.quotePos == pos,
+                                onClick = { style = style.copy(quotePos = pos) },
+                                label = { Text(pos.label, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+
+                    Text("Latar Framed (Buku / Polaroid / Split)", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExportFrameTone.entries.forEach { tone ->
+                            FilterChip(
+                                selected = style.frameTone == tone,
+                                onClick = { style = style.copy(frameTone = tone) },
+                                label = { Text(tone.label, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+
+                    Text("Warna Teks (Full-Bleed)", fontSize = 12.sp, color = Color(0xFF94A3B8))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ExportTextColor.entries) { col ->
+                            FilterChip(
+                                selected = style.textColor == col,
+                                onClick = { style = style.copy(textColor = col) },
+                                label = { Text(col.label, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Custom Date + 1-4 Line Quote & Lyric + Song + Toggles
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Isi Teks & Custom Tanggal", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+
+                    OutlinedTextField(
+                        value = style.customDate,
+                        onValueChange = { style = style.copy(customDate = it.take(40)) },
+                        label = { Text("Custom Tanggal (mis. 27 Dec 2026 / Sabtu Senja)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = style.quote,
+                        onValueChange = { style = style.copy(quote = it.take(220)) },
+                        label = { Text("Quote (1–4 baris, Enter untuk baris baru)") },
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = style.lyric,
+                        onValueChange = { style = style.copy(lyric = it.take(260)) },
+                        label = { Text("Bait Lirik (1–4 baris, Enter untuk baris baru)") },
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = style.songTitle,
+                            onValueChange = { style = style.copy(songTitle = it.take(80)) },
+                            label = { Text("Judul Lagu") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = style.songArtist,
+                            onValueChange = { style = style.copy(songArtist = it.take(80)) },
+                            label = { Text("Artis") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = style.showDate,
+                            onClick = { style = style.copy(showDate = !style.showDate) },
+                            label = { Text("Tanggal", fontSize = 12.sp) }
+                        )
+                        FilterChip(
+                            selected = style.showLyric,
+                            onClick = { style = style.copy(showLyric = !style.showLyric) },
+                            label = { Text("Lirik", fontSize = 12.sp) }
+                        )
+                        FilterChip(
+                            selected = style.showSong,
+                            onClick = { style = style.copy(showSong = !style.showSong) },
+                            label = { Text("Info Lagu", fontSize = 12.sp) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 
