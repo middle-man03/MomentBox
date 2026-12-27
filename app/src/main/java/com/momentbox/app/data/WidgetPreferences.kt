@@ -837,6 +837,16 @@ enum class EditorialPalette(
     }
 }
 
+enum class DynamicColorMode(val id: String, val label: String) {
+    OFF("off", "Mati"),
+    PHOTO("photo", "Dari Foto"),
+    SPOTIFY("spotify", "Cover Spotify");
+
+    companion object {
+        fun fromId(id: String?): DynamicColorMode = entries.firstOrNull { it.id == id } ?: OFF
+    }
+}
+
 data class WidgetConfig(
     val quote: String = "Lari sebentar, pulang waras",
     val quoteAlign: QuoteAlign = QuoteAlign.CENTER,
@@ -851,8 +861,50 @@ data class WidgetConfig(
     val autoSlideOnTrack: Boolean = false,
     val lyricsEnabled: Boolean = true,
     val drawerOpen: Boolean = false,
-    val drawerTab: DrawerTab = DrawerTab.TASKS
-)
+    val drawerTab: DrawerTab = DrawerTab.TASKS,
+    val dynamicColorMode: DynamicColorMode = DynamicColorMode.OFF,
+    val autoSwitchEnabled: Boolean = false,
+    val dayPaletteId: String = EditorialPalette.LEICA_SILVER.id,
+    val nightPaletteId: String = EditorialPalette.LEICA.id,
+    val dayPhotoIndex: Int = 0,
+    val nightPhotoIndex: Int = 0,
+    val dayStartHour: Int = 6,
+    val nightStartHour: Int = 18
+) {
+    fun isDaytime(hourOfDay: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)): Boolean {
+        return hourOfDay in dayStartHour until nightStartHour
+    }
+
+    fun effectivePalette(hourOfDay: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)): EditorialPalette {
+        if (!autoSwitchEnabled) return palette
+        return if (isDaytime(hourOfDay)) {
+            EditorialPalette.fromId(dayPaletteId)
+        } else {
+            EditorialPalette.fromId(nightPaletteId)
+        }
+    }
+
+    fun effectivePhotoIndex(
+        totalPhotos: Int,
+        hourOfDay: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    ): Int {
+        if (totalPhotos <= 0) return 0
+        if (!autoSwitchEnabled || totalPhotos == 1) return activePhotoIndex.coerceIn(0, totalPhotos - 1)
+        val chosen = if (isDaytime(hourOfDay)) dayPhotoIndex else nightPhotoIndex
+        return chosen.coerceIn(0, totalPhotos - 1)
+    }
+
+    fun resolvedForNow(
+        totalPhotos: Int = photoFiles.size,
+        hourOfDay: Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    ): WidgetConfig {
+        if (!autoSwitchEnabled) return this
+        return copy(
+            palette = effectivePalette(hourOfDay),
+            activePhotoIndex = effectivePhotoIndex(totalPhotos, hourOfDay)
+        )
+    }
+}
 
 data class MediaPlaybackState(
     val isActive: Boolean = false,
@@ -914,6 +966,14 @@ class WidgetPreferences(private val context: Context) {
         val LYRICS_ENABLED = booleanPreferencesKey("lyrics_enabled")
         val DRAWER_OPEN = booleanPreferencesKey("drawer_open")
         val DRAWER_TAB = stringPreferencesKey("drawer_tab")
+        val DYNAMIC_COLOR_MODE = stringPreferencesKey("dynamic_color_mode")
+        val AUTO_SWITCH_ENABLED = booleanPreferencesKey("auto_switch_enabled")
+        val DAY_PALETTE_ID = stringPreferencesKey("day_palette_id")
+        val NIGHT_PALETTE_ID = stringPreferencesKey("night_palette_id")
+        val DAY_PHOTO_INDEX = intPreferencesKey("day_photo_index")
+        val NIGHT_PHOTO_INDEX = intPreferencesKey("night_photo_index")
+        val DAY_START_HOUR = intPreferencesKey("day_start_hour")
+        val NIGHT_START_HOUR = intPreferencesKey("night_start_hour")
 
         val MEDIA_ACTIVE = booleanPreferencesKey("media_active")
         val MEDIA_PLAYING = booleanPreferencesKey("media_playing")
@@ -952,7 +1012,15 @@ class WidgetPreferences(private val context: Context) {
             autoSlideOnTrack = prefs[Keys.AUTO_SLIDE_ON_TRACK] ?: false,
             lyricsEnabled = prefs[Keys.LYRICS_ENABLED] ?: true,
             drawerOpen = prefs[Keys.DRAWER_OPEN] ?: false,
-            drawerTab = DrawerTab.fromId(prefs[Keys.DRAWER_TAB])
+            drawerTab = DrawerTab.fromId(prefs[Keys.DRAWER_TAB]),
+            dynamicColorMode = DynamicColorMode.fromId(prefs[Keys.DYNAMIC_COLOR_MODE]),
+            autoSwitchEnabled = prefs[Keys.AUTO_SWITCH_ENABLED] ?: false,
+            dayPaletteId = prefs[Keys.DAY_PALETTE_ID] ?: EditorialPalette.LEICA_SILVER.id,
+            nightPaletteId = prefs[Keys.NIGHT_PALETTE_ID] ?: EditorialPalette.LEICA.id,
+            dayPhotoIndex = prefs[Keys.DAY_PHOTO_INDEX] ?: 0,
+            nightPhotoIndex = prefs[Keys.NIGHT_PHOTO_INDEX] ?: 0,
+            dayStartHour = prefs[Keys.DAY_START_HOUR] ?: 6,
+            nightStartHour = prefs[Keys.NIGHT_START_HOUR] ?: 18
         )
     }
 
@@ -976,6 +1044,14 @@ class WidgetPreferences(private val context: Context) {
             put("lyricsEnabled", config.lyricsEnabled)
             put("drawerOpen", config.drawerOpen)
             put("drawerTab", config.drawerTab.id)
+            put("dynamicColorMode", config.dynamicColorMode.id)
+            put("autoSwitchEnabled", config.autoSwitchEnabled)
+            put("dayPaletteId", config.dayPaletteId)
+            put("nightPaletteId", config.nightPaletteId)
+            put("dayPhotoIndex", config.dayPhotoIndex)
+            put("nightPhotoIndex", config.nightPhotoIndex)
+            put("dayStartHour", config.dayStartHour)
+            put("nightStartHour", config.nightStartHour)
         }.toString()
     }
 
@@ -1009,7 +1085,15 @@ class WidgetPreferences(private val context: Context) {
                 autoSlideOnTrack = obj.optBoolean("autoSlideOnTrack", fallback.autoSlideOnTrack),
                 lyricsEnabled = obj.optBoolean("lyricsEnabled", fallback.lyricsEnabled),
                 drawerOpen = obj.optBoolean("drawerOpen", fallback.drawerOpen),
-                drawerTab = DrawerTab.fromId(obj.optString("drawerTab", fallback.drawerTab.id))
+                drawerTab = DrawerTab.fromId(obj.optString("drawerTab", fallback.drawerTab.id)),
+                dynamicColorMode = DynamicColorMode.fromId(obj.optString("dynamicColorMode", fallback.dynamicColorMode.id)),
+                autoSwitchEnabled = obj.optBoolean("autoSwitchEnabled", fallback.autoSwitchEnabled),
+                dayPaletteId = obj.optString("dayPaletteId", fallback.dayPaletteId),
+                nightPaletteId = obj.optString("nightPaletteId", fallback.nightPaletteId),
+                dayPhotoIndex = obj.optInt("dayPhotoIndex", fallback.dayPhotoIndex),
+                nightPhotoIndex = obj.optInt("nightPhotoIndex", fallback.nightPhotoIndex),
+                dayStartHour = obj.optInt("dayStartHour", fallback.dayStartHour).coerceIn(4, 11),
+                nightStartHour = obj.optInt("nightStartHour", fallback.nightStartHour).coerceIn(15, 22)
             )
         } catch (_: Exception) {
             fallback
@@ -1081,6 +1165,14 @@ class WidgetPreferences(private val context: Context) {
                 prefs[Keys.LYRICS_ENABLED] = config.lyricsEnabled
                 prefs[Keys.DRAWER_OPEN] = config.drawerOpen
                 prefs[Keys.DRAWER_TAB] = config.drawerTab.id
+                prefs[Keys.DYNAMIC_COLOR_MODE] = config.dynamicColorMode.id
+                prefs[Keys.AUTO_SWITCH_ENABLED] = config.autoSwitchEnabled
+                prefs[Keys.DAY_PALETTE_ID] = config.dayPaletteId
+                prefs[Keys.NIGHT_PALETTE_ID] = config.nightPaletteId
+                prefs[Keys.DAY_PHOTO_INDEX] = config.dayPhotoIndex
+                prefs[Keys.NIGHT_PHOTO_INDEX] = config.nightPhotoIndex
+                prefs[Keys.DAY_START_HOUR] = config.dayStartHour
+                prefs[Keys.NIGHT_START_HOUR] = config.nightStartHour
             }
         }
     }
