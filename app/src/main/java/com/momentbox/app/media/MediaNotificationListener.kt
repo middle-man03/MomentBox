@@ -1,7 +1,10 @@
 package com.momentbox.app.media
 
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -13,6 +16,8 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.content.ContextCompat
+import com.momentbox.app.data.EditorialPalette
 import com.momentbox.app.data.MediaPlaybackState
 import com.momentbox.app.data.WidgetPreferences
 import com.momentbox.app.widget.MomentBoxWidgetProvider
@@ -24,25 +29,47 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
- * Reads active Spotify (and other media) sessions reliably on Xiaomi HyperOS:
- * - Registers MediaController.Callback & OnActiveSessionsChangedListener explicitly on Main Looper
- *   (fixes Binder-thread Handler crash when Spotify posts track-change notifications).
- * - Exposes live MediaSession snapshot lookup so widget refreshes never show stale track titles.
- * - Drives a lightweight serialized full-widget lyric update (never uses partiallyUpdateAppWidget,
- *   which clears ImageView bitmaps on MIUI/HyperOS launcher).
+ * Reads active Spotify (and other media) sessions reliably on Xiaomi HyperOS / Android 15:
+ * - Registers MediaController.Callback & OnActiveSessionsChangedListener explicitly on Main Looper.
+ * - Uses callback-supplied metadata/playbackState directly and serializes snapshot updates with a
+ *   Mutex so rapid track-change transitions never race or kill the lyric ticker.
+ * - Auto-rebinds NotificationListenerService when disconnected or after APK updates, plus wakes up
+ *   immediately on SCREEN_ON / USER_PRESENT.
+ * - Drives a smooth, stuck-proof lyric & track monitor that updates the widget only when the visible
+ *   lyric line/word or track state actually changes.
  */
 class MediaNotificationListener : NotificationListenerService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val snapshotMutex = Mutex()
     private lateinit var prefs: WidgetPreferences
+
+    @Volatile
     private var activeController: MediaController? = null
     private var sessionsListenerRegistered = false
+    private var screenReceiverRegistered = false
     private var lyricTickerJob: Job? = null
     private var lastTrackKey: String = ""
     private var lastLyricRenderKey: String = ""
+    private var lastSnapshotState: MediaPlaybackState = MediaPlaybackState()
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            if (action == Intent.ACTION_SCREEN_ON || action == Intent.ACTION_USER_PRESENT) {
+                lastLyricRenderKey = ""
+                mainHandler.post {
+                    registerSessionsChangedListener()
+                    refreshActiveSessionOnMain(forceWidgetUpdate = true)
+                }
+            }
+        }
+    }
 
     private val sessionsChangedListener =
         MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
@@ -51,11 +78,17 @@ class MediaNotificationListener : NotificationListenerService() {
 
     private val sessionCallback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) {
-            pushMediaSnapshot(activeController)
+            pushMediaSnapshot(
+                controller = activeController,
+                overrideMetadata = metadata
+            )
         }
 
         override fun onPlaybackStateChanged(state: PlaybackState?) {
-            pushMediaSnapshot(activeController)
+            pushMediaSnapshot(
+                controller = activeController,
+                overridePlaybackState = state
+            )
         }
 
         override fun onSessionDestroyed() {
@@ -68,14 +101,19 @@ class MediaNotificationListener : NotificationListenerService() {
         super.onCreate()
         prefs = WidgetPreferences(this)
         instance = this
+        fallbackTickerJob?.cancel()
+        fallbackTickerJob = null
+        registerScreenReceiver()
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
+        fallbackTickerJob?.cancel()
+        fallbackTickerJob = null
         mainHandler.post {
             registerSessionsChangedListener()
-            refreshActiveSessionOnMain()
+            refreshActiveSessionOnMain(forceWidgetUpdate = true)
         }
     }
 
@@ -83,25 +121,37 @@ class MediaNotificationListener : NotificationListenerService() {
         mainHandler.post {
             unregisterSessionsChangedListener()
         }
+        try {
+            NotificationListenerService.requestRebind(ComponentName(this, MediaNotificationListener::class.java))
+        } catch (_: Exception) {
+        }
         super.onListenerDisconnected()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null || sbn.packageName == packageName) return
-        mainHandler.post {
-            refreshActiveSessionOnMain()
+        // Always refresh immediately for Spotify or media-style notifications
+        val isMediaNotif = isSpotifyPackage(sbn.packageName) ||
+            sbn.notification?.extras?.containsKey("android.mediaSession") == true
+        if (isMediaNotif || activeController == null) {
+            mainHandler.post {
+                refreshActiveSessionOnMain()
+            }
         }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         if (sbn == null || sbn.packageName == packageName) return
-        mainHandler.post {
-            refreshActiveSessionOnMain()
+        if (isSpotifyPackage(sbn.packageName) || sbn.packageName == activeController?.packageName) {
+            mainHandler.post {
+                refreshActiveSessionOnMain()
+            }
         }
     }
 
     override fun onDestroy() {
         lyricTickerJob?.cancel()
+        unregisterScreenReceiver()
         mainHandler.post {
             unregisterSessionsChangedListener()
             try {
@@ -110,13 +160,43 @@ class MediaNotificationListener : NotificationListenerService() {
             }
             activeController = null
         }
-        instance = null
+        if (instance === this) {
+            instance = null
+        }
         scope.cancel()
         super.onDestroy()
     }
 
-    private fun scheduleRefreshActiveSession() {
-        mainHandler.post { refreshActiveSessionOnMain() }
+    private fun registerScreenReceiver() {
+        if (screenReceiverRegistered) return
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            ContextCompat.registerReceiver(
+                this,
+                screenReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            screenReceiverRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterScreenReceiver() {
+        if (!screenReceiverRegistered) return
+        try {
+            unregisterReceiver(screenReceiver)
+        } catch (_: Exception) {
+        } finally {
+            screenReceiverRegistered = false
+        }
+    }
+
+    private fun scheduleRefreshActiveSession(forceWidgetUpdate: Boolean = false) {
+        mainHandler.post { refreshActiveSessionOnMain(forceWidgetUpdate) }
     }
 
     private fun registerSessionsChangedListener() {
@@ -141,18 +221,21 @@ class MediaNotificationListener : NotificationListenerService() {
         }
     }
 
-    private fun refreshActiveSessionOnMain() {
+    private fun refreshActiveSessionOnMain(forceWidgetUpdate: Boolean = false) {
         try {
             val manager = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             val component = ComponentName(this, MediaNotificationListener::class.java)
             val controllers = manager.getActiveSessions(component)
-            bindPreferredController(controllers)
+            bindPreferredController(controllers, forceWidgetUpdate)
         } catch (_: Exception) {
             // Notification Access not granted yet
         }
     }
 
-    private fun bindPreferredController(controllers: List<MediaController>?) {
+    private fun bindPreferredController(
+        controllers: List<MediaController>?,
+        forceWidgetUpdate: Boolean = false
+    ) {
         val preferred = pickBestController(controllers)
         if (activeController?.sessionToken != preferred?.sessionToken) {
             try {
@@ -166,120 +249,186 @@ class MediaNotificationListener : NotificationListenerService() {
             } catch (_: Exception) {
             }
         }
-        pushMediaSnapshot(preferred)
+        pushMediaSnapshot(preferred, forceWidgetUpdate = forceWidgetUpdate)
     }
 
-    private fun pushMediaSnapshot(controller: MediaController?) {
-        val state = extractPlaybackState(controller)
+    private fun pushMediaSnapshot(
+        controller: MediaController?,
+        overrideMetadata: MediaMetadata? = null,
+        overridePlaybackState: PlaybackState? = null,
+        forceWidgetUpdate: Boolean = false
+    ) {
+        val state = extractPlaybackState(controller, overrideMetadata, overridePlaybackState)
         scope.launch {
-            if (!state.isActive) {
-                lyricTickerJob?.cancel()
-                prefs.saveMediaState(MediaPlaybackState(isActive = false))
-                MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
-                return@launch
-            }
-
-            val trackKey = LyricsRepository.buildTrackKey(state.title, state.artist)
-            val trackChanged = trackKey != lastTrackKey
-            if (trackChanged) {
-                val hadPrevious = lastTrackKey.isNotEmpty()
-                lastTrackKey = trackKey
-                lastLyricRenderKey = ""
-                val cfg = prefs.getConfig()
-                if (hadPrevious && cfg.autoSlideOnTrack) {
-                    prefs.stepPhoto(1)
-                }
-            }
-
-            prefs.saveMediaState(state)
-            // Update widget IMMEDIATELY (<30ms, zero network blocking, bypasses HyperOS broadcast delay!)
-            MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
-
-            // Fetch & cache LRCLIB lyrics asynchronously on a separate coroutine
-            if (LyricsRepository.getCachedOnly(this@MediaNotificationListener, state.title, state.artist) == null) {
-                scope.launch {
-                    val fetched = LyricsRepository.getOrFetch(
-                        this@MediaNotificationListener,
-                        state.title,
-                        state.artist
-                    )
-                    if (fetched != null && (fetched.hasSynced || fetched.hasPlain)) {
+            snapshotMutex.withLock {
+                if (!state.isActive) {
+                    val wasActive = lastSnapshotState.isActive
+                    lastSnapshotState = MediaPlaybackState(isActive = false)
+                    prefs.saveMediaState(lastSnapshotState)
+                    if (wasActive || forceWidgetUpdate) {
+                        lastLyricRenderKey = ""
                         MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
                     }
+                    // Do NOT cancel lyricTickerJob immediately: Spotify briefly drops metadata during track switches.
+                    return@withLock
+                }
+
+                val trackKey = LyricsRepository.buildTrackKey(state.title, state.artist)
+                val trackChanged = trackKey != lastTrackKey
+                val stateChanged = forceWidgetUpdate || trackChanged || state.hasMeaningfulChangeFrom(lastSnapshotState)
+
+                if (trackChanged) {
+                    val hadPrevious = lastTrackKey.isNotEmpty()
+                    lastTrackKey = trackKey
+                    lastLyricRenderKey = ""
+                    val cfg = prefs.getConfig()
+                    if (hadPrevious && cfg.autoSlideOnTrack) {
+                        prefs.stepPhoto(1)
+                    }
+                }
+
+                lastSnapshotState = state
+                if (stateChanged) {
+                    prefs.saveMediaState(state)
+                    // Update widget IMMEDIATELY (<30ms, zero network blocking, bypasses HyperOS broadcast delay!)
+                    MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
+                }
+
+                // Fetch & cache LRCLIB lyrics asynchronously on a separate coroutine
+                if (LyricsRepository.shouldAttemptFetch(this@MediaNotificationListener, state.title, state.artist)) {
+                    val fetchTitle = state.title
+                    val fetchArtist = state.artist
+                    scope.launch {
+                        val fetched = LyricsRepository.getOrFetch(
+                            this@MediaNotificationListener,
+                            fetchTitle,
+                            fetchArtist
+                        )
+                        if (fetched != null && (fetched.hasSynced || fetched.hasPlain)) {
+                            lastLyricRenderKey = ""
+                            MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
+                        }
+                    }
+                }
+
+                if (state.isPlaying) {
+                    ensureLyricTickerRunning()
                 }
             }
-
-            updateLyricTicker(state.isPlaying)
         }
     }
 
-    private fun updateLyricTicker(shouldRun: Boolean) {
-        if (!shouldRun) {
-            lyricTickerJob?.cancel()
-            lyricTickerJob = null
-            return
-        }
+    private fun ensureLyricTickerRunning() {
         if (lyricTickerJob?.isActive == true) return
 
         lyricTickerJob = scope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            var idleTicks = 0
+
             while (isActive) {
-                delay(1100L)
+                delay(TICK_INTERVAL_MS)
                 if (!powerManager.isInteractive) continue
 
-                // Read live controller directly so track changes are caught even if OEM throttled callbacks
-                val liveState = readLiveMediaState(this@MediaNotificationListener)
+                // Re-query MediaSessionManager live every tick so track changes are caught immediately
+                // even if HyperOS throttled MediaController.Callback or Spotify recreated its session.
+                val liveController = findBestController(this@MediaNotificationListener)
+                if (liveController?.sessionToken != activeController?.sessionToken) {
+                    mainHandler.post {
+                        refreshActiveSessionOnMain()
+                    }
+                }
+
+                val liveState = if (liveController != null) {
+                    extractPlaybackState(liveController)
+                } else {
+                    readLiveMediaState(this@MediaNotificationListener)
+                }
+
                 val media = if (liveState != null) {
-                    val prev = prefs.getMediaState()
-                    if (liveState.title != prev.title ||
-                        liveState.artist != prev.artist ||
-                        liveState.isPlaying != prev.isPlaying
-                    ) {
-                        val newKey = LyricsRepository.buildTrackKey(liveState.title, liveState.artist)
-                        if (liveState.isActive && newKey != lastTrackKey) {
+                    snapshotMutex.withLock {
+                        val prev = prefs.getMediaState()
+                        val trackKey = LyricsRepository.buildTrackKey(liveState.title, liveState.artist)
+                        val trackChanged = liveState.isActive && trackKey != lastTrackKey
+
+                        if (trackChanged) {
                             val hadPrev = lastTrackKey.isNotEmpty()
-                            lastTrackKey = newKey
+                            lastTrackKey = trackKey
                             lastLyricRenderKey = ""
                             if (hadPrev && prefs.getConfig().autoSlideOnTrack) {
                                 prefs.stepPhoto(1)
                             }
-                            if (LyricsRepository.getCachedOnly(this@MediaNotificationListener, liveState.title, liveState.artist) == null) {
-                                launch {
-                                    val f = LyricsRepository.getOrFetch(this@MediaNotificationListener, liveState.title, liveState.artist)
-                                    if (f != null) MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
-                                }
-                            }
                         }
-                        prefs.saveMediaState(liveState)
-                        MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
+
+                        if (trackChanged || liveState.hasMeaningfulChangeFrom(prev)) {
+                            lastSnapshotState = liveState
+                            prefs.saveMediaState(liveState)
+                            lastLyricRenderKey = ""
+                            MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
+                        }
                     }
                     liveState
                 } else {
                     prefs.getMediaState()
                 }
 
-                if (!media.isActive || !media.isPlaying) break
+                if (!media.isActive || !media.isPlaying) {
+                    idleTicks++
+                    // Keep alive for ~14 seconds through brief pauses/buffering/track transitions
+                    if (idleTicks >= MAX_IDLE_TICKS) break
+                    continue
+                }
+                idleTicks = 0
 
                 val config = prefs.getConfig()
-                if (!config.lyricsEnabled) continue
+                val includeProgressBar = config.palette == EditorialPalette.BRAUN ||
+                    config.palette == EditorialPalette.RAMS_SNOW
 
-                val lyrics = LyricsRepository.getCachedOnly(
-                    this@MediaNotificationListener,
-                    media.title,
-                    media.artist
-                ) ?: continue
+                if (config.lyricsEnabled) {
+                    val lyrics = LyricsRepository.getCachedOnly(
+                        this@MediaNotificationListener,
+                        media.title,
+                        media.artist
+                    )
+                    if (lyrics == null && LyricsRepository.shouldAttemptFetch(
+                            this@MediaNotificationListener,
+                            media.title,
+                            media.artist
+                        )
+                    ) {
+                        val fetchTitle = media.title
+                        val fetchArtist = media.artist
+                        launch {
+                            val fetched = LyricsRepository.getOrFetch(
+                                this@MediaNotificationListener,
+                                fetchTitle,
+                                fetchArtist
+                            )
+                            if (fetched != null && (fetched.hasSynced || fetched.hasPlain)) {
+                                lastLyricRenderKey = ""
+                                MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
+                            }
+                        }
+                    }
 
-                if (lyrics.hasSynced || lyrics.hasPlain) {
-                    val rendered = LyricsRepository.buildWidgetLyricSpannable(
+                    val sig = LyricsRepository.computeRenderSignature(
                         media = media,
                         lyrics = lyrics,
-                        palette = config.palette,
-                        lyricsEnabled = true
-                    ).toString() + "@" + (media.currentPositionMs() / 900L)
-
-                    if (rendered != lastLyricRenderKey) {
-                        lastLyricRenderKey = rendered
-                        // Full serialized update using cached 284KB RGB_565 bitmap — never clears photo!
+                        lyricsEnabled = true,
+                        includeProgressBar = includeProgressBar
+                    )
+                    if (sig != lastLyricRenderKey) {
+                        lastLyricRenderKey = sig
+                        MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
+                    }
+                } else if (includeProgressBar) {
+                    val sig = LyricsRepository.computeRenderSignature(
+                        media = media,
+                        lyrics = null,
+                        lyricsEnabled = false,
+                        includeProgressBar = true
+                    )
+                    if (sig != lastLyricRenderKey) {
+                        lastLyricRenderKey = sig
                         MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
                     }
                 }
@@ -291,18 +440,35 @@ class MediaNotificationListener : NotificationListenerService() {
 
     companion object {
         const val SPOTIFY_PACKAGE = "com.spotify.music"
+        private const val TICK_INTERVAL_MS = 550L
+        private const val MAX_IDLE_TICKS = 25 // ~14s grace period across pauses / track switches
 
         @Volatile
         private var instance: MediaNotificationListener? = null
 
+        private val companionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private var fallbackTickerJob: Job? = null
+        private var lastFallbackTrackKey: String = ""
+        private var lastFallbackRenderKey: String = ""
+
+        fun isServiceBound(): Boolean = instance != null
+
+        private fun isSpotifyPackage(pkg: String?): Boolean {
+            return pkg != null && (pkg == SPOTIFY_PACKAGE || pkg.startsWith("com.spotify."))
+        }
+
+        private fun isPlayingOrBuffering(stateCode: Int?): Boolean {
+            return stateCode == PlaybackState.STATE_PLAYING || stateCode == PlaybackState.STATE_BUFFERING
+        }
+
         private fun pickBestController(controllers: List<MediaController>?): MediaController? {
             if (controllers.isNullOrEmpty()) return null
-            // Prefer actively playing Spotify, then playing anything, then paused Spotify, then first
+            // Prefer actively playing/buffering Spotify, then playing anything, then paused Spotify, then first
             return controllers.firstOrNull {
-                it.packageName == SPOTIFY_PACKAGE && it.playbackState?.state == PlaybackState.STATE_PLAYING
+                isSpotifyPackage(it.packageName) && isPlayingOrBuffering(it.playbackState?.state)
             }
-                ?: controllers.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
-                ?: controllers.firstOrNull { it.packageName == SPOTIFY_PACKAGE }
+                ?: controllers.firstOrNull { isPlayingOrBuffering(it.playbackState?.state) }
+                ?: controllers.firstOrNull { isSpotifyPackage(it.packageName) }
                 ?: controllers.firstOrNull()
         }
 
@@ -316,10 +482,14 @@ class MediaNotificationListener : NotificationListenerService() {
             }
         }
 
-        private fun extractPlaybackState(controller: MediaController?): MediaPlaybackState {
+        private fun extractPlaybackState(
+            controller: MediaController?,
+            overrideMetadata: MediaMetadata? = null,
+            overridePlaybackState: PlaybackState? = null
+        ): MediaPlaybackState {
             if (controller == null) return MediaPlaybackState(isActive = false)
-            val meta = controller.metadata
-            val playback = controller.playbackState
+            val meta = overrideMetadata ?: controller.metadata
+            val playback = overridePlaybackState ?: controller.playbackState
             val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
                 ?.takeIf { it.isNotBlank() }
                 ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
@@ -330,16 +500,16 @@ class MediaNotificationListener : NotificationListenerService() {
                 ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
                 .orEmpty()
             val artist = artistRaw.ifBlank {
-                if (controller.packageName == SPOTIFY_PACKAGE) "Spotify" else "Media"
+                if (isSpotifyPackage(controller.packageName)) "Spotify" else "Media"
             }
             val durationMs = (meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
             val stateCode = playback?.state ?: PlaybackState.STATE_NONE
-            val isPlaying = stateCode == PlaybackState.STATE_PLAYING ||
-                stateCode == PlaybackState.STATE_BUFFERING
+            val isPlaying = isPlayingOrBuffering(stateCode)
             val isActive = title.isNotBlank()
             val rawPos = (playback?.position ?: 0L).coerceAtLeast(0L)
             val posUpdateElapsed = playback?.lastPositionUpdateTime?.takeIf { it > 0L }
                 ?: SystemClock.elapsedRealtime()
+            val speed = playback?.playbackSpeed?.takeIf { it > 0f } ?: 1.0f
 
             return MediaPlaybackState(
                 isActive = isActive,
@@ -349,8 +519,138 @@ class MediaNotificationListener : NotificationListenerService() {
                 packageName = controller.packageName,
                 durationMs = durationMs,
                 positionMs = rawPos,
-                positionElapsedRealtimeMs = posUpdateElapsed
+                positionElapsedRealtimeMs = posUpdateElapsed,
+                playbackSpeed = speed
             )
+        }
+
+        /**
+         * Requests Android/HyperOS to rebind MediaNotificationListener whenever Notification Access
+         * is granted but the service isn't currently bound (e.g. after APK update or HyperOS cleanup).
+         */
+        fun ensureServiceConnected(context: Context) {
+            val appCtx = context.applicationContext
+            if (!isNotificationAccessEnabled(appCtx)) return
+            if (instance == null) {
+                try {
+                    NotificationListenerService.requestRebind(ComponentName(appCtx, MediaNotificationListener::class.java))
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        /**
+         * Ensures the listener is bound AND the lyric/track ticker is running whenever media is playing.
+         * If HyperOS hasn't finished rebinding the NotificationListenerService yet, runs a lightweight
+         * fallback monitor until the service takes over.
+         */
+        fun ensureConnectedAndTicking(
+            context: Context,
+            knownMedia: MediaPlaybackState? = null
+        ) {
+            val appCtx = context.applicationContext
+            if (!isNotificationAccessEnabled(appCtx)) return
+
+            val svc = instance
+            if (svc != null) {
+                fallbackTickerJob?.cancel()
+                fallbackTickerJob = null
+                if (knownMedia == null) {
+                    svc.scheduleRefreshActiveSession(forceWidgetUpdate = false)
+                } else if (knownMedia.isActive && knownMedia.isPlaying) {
+                    svc.ensureLyricTickerRunning()
+                }
+                return
+            }
+
+            // Service is not bound yet -> request system rebind immediately
+            ensureServiceConnected(appCtx)
+
+            // Start fallback ticker if media is active/playing so widget doesn't freeze while waiting for rebind
+            val shouldStartFallback = knownMedia == null || (knownMedia.isActive && knownMedia.isPlaying)
+            if (!shouldStartFallback || fallbackTickerJob?.isActive == true) return
+
+            fallbackTickerJob = companionScope.launch {
+                val powerManager = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
+                val prefs = WidgetPreferences(appCtx)
+                var idleTicks = 0
+
+                while (isActive) {
+                    delay(TICK_INTERVAL_MS)
+                    // Hand off cleanly once NotificationListenerService finishes rebinding
+                    if (instance != null) {
+                        instance?.ensureLyricTickerRunning()
+                        break
+                    }
+                    if (!powerManager.isInteractive) continue
+
+                    val liveState = readLiveMediaState(appCtx) ?: break
+                    val prev = prefs.getMediaState()
+                    val trackKey = LyricsRepository.buildTrackKey(liveState.title, liveState.artist)
+                    val trackChanged = liveState.isActive && trackKey != lastFallbackTrackKey
+
+                    if (trackChanged) {
+                        val hadPrev = lastFallbackTrackKey.isNotEmpty()
+                        lastFallbackTrackKey = trackKey
+                        lastFallbackRenderKey = ""
+                        if (hadPrev && prefs.getConfig().autoSlideOnTrack) {
+                            prefs.stepPhoto(1)
+                        }
+                    }
+
+                    if (trackChanged || liveState.hasMeaningfulChangeFrom(prev)) {
+                        prefs.saveMediaState(liveState)
+                        lastFallbackRenderKey = ""
+                        MomentBoxWidgetProvider.requestDirectUpdate(appCtx)
+                    }
+
+                    if (!liveState.isActive || !liveState.isPlaying) {
+                        idleTicks++
+                        if (idleTicks >= MAX_IDLE_TICKS) break
+                        continue
+                    }
+                    idleTicks = 0
+
+                    val config = prefs.getConfig()
+                    val includeProgressBar = config.palette == EditorialPalette.BRAUN ||
+                        config.palette == EditorialPalette.RAMS_SNOW
+                    if (config.lyricsEnabled) {
+                        val lyrics = LyricsRepository.getCachedOnly(appCtx, liveState.title, liveState.artist)
+                        if (lyrics == null && LyricsRepository.shouldAttemptFetch(appCtx, liveState.title, liveState.artist)) {
+                            val t = liveState.title
+                            val a = liveState.artist
+                            launch {
+                                val fetched = LyricsRepository.getOrFetch(appCtx, t, a)
+                                if (fetched != null && (fetched.hasSynced || fetched.hasPlain)) {
+                                    lastFallbackRenderKey = ""
+                                    MomentBoxWidgetProvider.requestDirectUpdate(appCtx)
+                                }
+                            }
+                        }
+                        val sig = LyricsRepository.computeRenderSignature(
+                            media = liveState,
+                            lyrics = lyrics,
+                            lyricsEnabled = true,
+                            includeProgressBar = includeProgressBar
+                        )
+                        if (sig != lastFallbackRenderKey) {
+                            lastFallbackRenderKey = sig
+                            MomentBoxWidgetProvider.requestDirectUpdate(appCtx)
+                        }
+                    } else if (includeProgressBar) {
+                        val sig = LyricsRepository.computeRenderSignature(
+                            media = liveState,
+                            lyrics = null,
+                            lyricsEnabled = false,
+                            includeProgressBar = true
+                        )
+                        if (sig != lastFallbackRenderKey) {
+                            lastFallbackRenderKey = sig
+                            MomentBoxWidgetProvider.requestDirectUpdate(appCtx)
+                        }
+                    }
+                }
+            }
         }
 
         /**
@@ -368,7 +668,9 @@ class MediaNotificationListener : NotificationListenerService() {
         }
 
         fun dispatchTransport(context: Context, action: TransportAction): Boolean {
-            val ctrl = findBestController(context) ?: instance?.activeController ?: return false
+            val appCtx = context.applicationContext
+            ensureServiceConnected(appCtx)
+            val ctrl = findBestController(appCtx) ?: instance?.activeController ?: return false
             when (action) {
                 TransportAction.PREV -> ctrl.transportControls.skipToPrevious()
                 TransportAction.NEXT -> ctrl.transportControls.skipToNext()
@@ -380,13 +682,13 @@ class MediaNotificationListener : NotificationListenerService() {
                     }
                 }
             }
-            // Schedule quick follow-up refreshes at 250ms and 750ms after transport command so new metadata reflects immediately
-            val appCtx = context.applicationContext
-            CoroutineScope(Dispatchers.IO).launch {
+            // Schedule quick follow-up refreshes after transport command so new metadata reflects immediately
+            companionScope.launch {
                 delay(250L)
                 MomentBoxWidgetProvider.requestDirectUpdate(appCtx)
-                delay(500L)
+                delay(550L)
                 MomentBoxWidgetProvider.requestDirectUpdate(appCtx)
+                ensureConnectedAndTicking(appCtx)
             }
             return true
         }

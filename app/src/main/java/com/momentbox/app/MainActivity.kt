@@ -240,6 +240,7 @@ private fun MomentBoxRoot(
             liveMediaOverride = live
             prefs.saveMediaState(live)
         }
+        MediaNotificationListener.ensureConnectedAndTicking(context, live)
         MomentBoxWidgetProvider.requestDirectUpdate(context)
     }
 
@@ -2271,6 +2272,7 @@ private fun SpotifyHyperOsScreen(mediaState: MediaPlaybackState) {
         OutlinedButton(
             onClick = {
                 hasNotifAccess = MediaNotificationListener.isNotificationAccessEnabled(context)
+                MediaNotificationListener.ensureConnectedAndTicking(context)
                 if (mediaState.isActive && mediaState.title.isNotBlank()) {
                     scope.launch {
                         isFetchingLyrics = true

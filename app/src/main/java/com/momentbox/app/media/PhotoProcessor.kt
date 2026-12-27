@@ -284,12 +284,19 @@ object PhotoProcessor {
             }
 
             val uri = FileProvider.getUriForFile(context, FILE_PROVIDER_AUTHORITY, outFile)
-            grantReadToLaunchers(context, uri)
+            val uriStr = uri.toString()
+            if (uriStr != lastGrantedUri) {
+                grantReadToLaunchers(context, uri)
+                lastGrantedUri = uriStr
+            }
             uri
         } catch (_: Exception) {
             null
         }
     }
+
+    @Volatile
+    private var lastGrantedUri: String? = null
 
     private fun pruneOldRenders(dir: File, keepNewest: Int) {
         val list = dir.listFiles { f -> f.isFile && f.name.startsWith("hd_") }
