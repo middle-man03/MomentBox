@@ -207,7 +207,7 @@
                 android:background="@drawable/th_polaroid_sec"
                 android:padding="5dp"
                 android:scaleType="fitCenter"
-                android:src="@drawable/ic_prev" />
+                android:src="@drawable/ic_skip_prev" />
 
             <ImageButton
                 android:id="@+id/widget_btn_play"
@@ -226,7 +226,7 @@
                 android:background="@drawable/th_polaroid_sec"
                 android:padding="5dp"
                 android:scaleType="fitCenter"
-                android:src="@drawable/ic_next" />
+                android:src="@drawable/ic_skip_next" />
         </LinearLayout>
     </LinearLayout>
 
