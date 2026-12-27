@@ -41,6 +41,7 @@ object LyricsRepository {
 
     private const val CACHE_DIR = "lyrics_cache"
     private const val LEAD_IN_ADVANCE_MS = 750L
+    private const val RETRY_COOLDOWN_MS = 8_000L
     private val TIMESTAMP_REGEX = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
 
     private val memoryCache: MutableMap<String, TrackLyrics> =
@@ -51,6 +52,9 @@ object LyricsRepository {
                 }
             }
         )
+
+    private val inFlightKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
+    private val lastFailedAttemptMs: MutableMap<String, Long> = Collections.synchronizedMap(HashMap())
 
     fun buildTrackKey(title: String, artist: String): String {
         return "${title.trim().lowercase()}|${artist.trim().lowercase()}"
@@ -69,6 +73,15 @@ object LyricsRepository {
         return null
     }
 
+    fun shouldAttemptFetch(context: Context, title: String, artist: String): Boolean {
+        if (title.isBlank()) return false
+        val key = buildTrackKey(title, artist)
+        if (getCachedOnly(context, title, artist) != null) return false
+        if (inFlightKeys.contains(key)) return false
+        val lastFail = lastFailedAttemptMs[key] ?: 0L
+        return (System.currentTimeMillis() - lastFail) >= RETRY_COOLDOWN_MS
+    }
+
     /**
      * Loads from memory/disk cache first; if missing, queries LRCLIB and saves offline cache.
      * Must be called on Dispatchers.IO.
@@ -78,12 +91,89 @@ object LyricsRepository {
         val key = buildTrackKey(title, artist)
         getCachedOnly(context, title, artist)?.let { return it }
 
-        val fetched = fetchFromLrclib(key, title.trim(), artist.trim()) ?: return null
-        memoryCache[key] = fetched
-        if (fetched.hasSynced || fetched.hasPlain) {
-            writeToDisk(context, key, fetched)
+        if (!inFlightKeys.add(key)) {
+            return getCachedOnly(context, title, artist)
         }
-        return fetched
+        return try {
+            val fetched = fetchFromLrclib(key, title.trim(), artist.trim())
+            if (fetched == null) {
+                lastFailedAttemptMs[key] = System.currentTimeMillis()
+                return null
+            }
+            lastFailedAttemptMs.remove(key)
+            memoryCache[key] = fetched
+            if (fetched.hasSynced || fetched.hasPlain) {
+                writeToDisk(context, key, fetched)
+            }
+            fetched
+        } finally {
+            inFlightKeys.remove(key)
+        }
+    }
+
+    private data class SyncedCursor(
+        val lineIndex: Int,
+        val activeWordIndex: Int,
+        val words: List<String>
+    )
+
+    private fun resolveSyncedCursor(lines: List<LyricLine>, posMs: Long): SyncedCursor {
+        // Find active line with 750ms early lead-in preview for the next line
+        var activeIndex = 0
+        for (i in lines.indices) {
+            val previewStart = (lines[i].timeMs - LEAD_IN_ADVANCE_MS).coerceAtLeast(0L)
+            if (posMs >= previewStart) {
+                activeIndex = i
+            } else {
+                break
+            }
+        }
+
+        val line = lines[activeIndex]
+        val nextLineStart = lines.getOrNull(activeIndex + 1)?.timeMs ?: (line.timeMs + 4200L)
+        val vocalWindowMs = ((nextLineStart - LEAD_IN_ADVANCE_MS) - line.timeMs).coerceIn(1100L, 6500L)
+        val words = line.text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+
+        val activeWordIdx: Int = when {
+            words.isEmpty() -> -2
+            posMs < line.timeMs -> -1
+            else -> {
+                val elapsedInLine = (posMs - line.timeMs).coerceAtLeast(0L)
+                val ratio = (elapsedInLine.toFloat() / vocalWindowMs.toFloat()).coerceIn(0f, 0.999f)
+                (ratio * words.size).toInt().coerceIn(0, words.lastIndex)
+            }
+        }
+        return SyncedCursor(activeIndex, activeWordIdx, words)
+    }
+
+    /**
+     * Compact render key representing the exact visible lyric state at the current playback position.
+     * Changes ONLY when the displayed line, highlighted word, or track status actually changes.
+     */
+    fun computeRenderSignature(
+        media: MediaPlaybackState,
+        lyrics: TrackLyrics?,
+        lyricsEnabled: Boolean,
+        includeProgressBar: Boolean = false
+    ): String {
+        val trackKey = buildTrackKey(media.title, media.artist)
+        val barSuffix = if (includeProgressBar && media.isActive) "|p${media.progressPercent() / 2}" else ""
+        if (!lyricsEnabled) return "off|$trackKey|${media.isActive}|${media.isPlaying}$barSuffix"
+        if (!media.isActive || media.title.isBlank()) return "idle$barSuffix"
+        if (lyrics == null) return "loading|$trackKey|${media.isPlaying}$barSuffix"
+        if (lyrics.hasSynced) {
+            val cursor = resolveSyncedCursor(lyrics.syncedLines, media.currentPositionMs())
+            return "s|$trackKey|${cursor.lineIndex}|${cursor.activeWordIndex}|${media.isPlaying}$barSuffix"
+        }
+        if (lyrics.hasPlain) {
+            val plain = lyrics.plainLines
+            val idx = if (media.durationMs > 0L) {
+                val ratio = (media.currentPositionMs().toFloat() / media.durationMs.toFloat()).coerceIn(0f, 0.999f)
+                (ratio * plain.size).toInt().coerceIn(0, plain.lastIndex)
+            } else 0
+            return "p|$trackKey|$idx|${media.isPlaying}$barSuffix"
+        }
+        return "none|$trackKey|${media.isPlaying}$barSuffix"
     }
 
     /**
@@ -115,37 +205,12 @@ object LyricsRepository {
         }
 
         if (lyrics.hasSynced) {
-            val lines = lyrics.syncedLines
-            val posMs = media.currentPositionMs()
-
-            // Find active line with 750ms early lead-in preview for the next line
-            var activeIndex = 0
-            for (i in lines.indices) {
-                val previewStart = (lines[i].timeMs - LEAD_IN_ADVANCE_MS).coerceAtLeast(0L)
-                if (posMs >= previewStart) {
-                    activeIndex = i
-                } else {
-                    break
-                }
-            }
-
-            val line = lines[activeIndex]
-            val nextLineStart = lines.getOrNull(activeIndex + 1)?.timeMs ?: (line.timeMs + 4200L)
-            val vocalWindowMs = ((nextLineStart - LEAD_IN_ADVANCE_MS) - line.timeMs).coerceIn(1100L, 6500L)
-
-            val words = line.text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val cursor = resolveSyncedCursor(lyrics.syncedLines, media.currentPositionMs())
+            val words = cursor.words
             if (words.isEmpty()) {
                 return colorizeSingle("♪  ·  ·", mutedColor, italic = false)
             }
-
-            // Before line.timeMs -> dim lead-in (-1); from line.timeMs -> light up word by word
-            val activeWordIdx: Int = if (posMs < line.timeMs) {
-                -1
-            } else {
-                val elapsedInLine = (posMs - line.timeMs).coerceAtLeast(0L)
-                val ratio = (elapsedInLine.toFloat() / vocalWindowMs.toFloat()).coerceIn(0f, 0.999f)
-                (ratio * words.size).toInt().coerceIn(0, words.lastIndex)
-            }
+            val activeWordIdx = cursor.activeWordIndex
 
             val sb = SpannableStringBuilder()
             for ((idx, word) in words.withIndex()) {

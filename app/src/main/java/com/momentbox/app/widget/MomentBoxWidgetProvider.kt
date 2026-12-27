@@ -275,17 +275,14 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                     val liveMedia = MediaNotificationListener.readLiveMediaState(context)
                     val media = if (liveMedia != null) {
                         val stored = prefs.getMediaState()
-                        if (liveMedia.title != stored.title ||
-                            liveMedia.artist != stored.artist ||
-                            liveMedia.isPlaying != stored.isPlaying ||
-                            liveMedia.isActive != stored.isActive
-                        ) {
+                        if (liveMedia.hasMeaningfulChangeFrom(stored)) {
                             prefs.saveMediaState(liveMedia)
                         }
                         liveMedia
                     } else {
                         prefs.getMediaState()
                     }
+                    MediaNotificationListener.ensureConnectedAndTicking(context, media)
 
                     val app = context.applicationContext as MomentBoxApp
                     val reminderDao = app.database.reminderDao()
@@ -315,7 +312,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                     // Read cached lyrics (<1ms, non-blocking) and kick off background LRCLIB fetch if needed
                     val cachedLyrics = if (media.isActive && config.lyricsEnabled) {
                         val local = LyricsRepository.getCachedOnly(context, media.title, media.artist)
-                        if (local == null) {
+                        if (local == null && LyricsRepository.shouldAttemptFetch(context, media.title, media.artist)) {
                             val fetchTitle = media.title
                             val fetchArtist = media.artist
                             widgetScope.launch {

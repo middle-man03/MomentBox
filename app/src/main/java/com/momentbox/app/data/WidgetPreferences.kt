@@ -859,19 +859,36 @@ data class MediaPlaybackState(
     val packageName: String = "",
     val durationMs: Long = 0L,
     val positionMs: Long = 0L,
-    val positionElapsedRealtimeMs: Long = 0L
+    val positionElapsedRealtimeMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f
 ) {
     fun currentPositionMs(): Long {
         if (!isActive) return 0L
         if (!isPlaying || positionElapsedRealtimeMs <= 0L) return positionMs.coerceAtLeast(0L)
         val delta = (SystemClock.elapsedRealtime() - positionElapsedRealtimeMs).coerceAtLeast(0L)
-        val est = positionMs + delta
+        val speed = if (playbackSpeed > 0f) playbackSpeed else 1.0f
+        val est = positionMs + (delta * speed).toLong()
         return if (durationMs > 0L) est.coerceIn(0L, durationMs) else est.coerceAtLeast(0L)
     }
 
     fun progressPercent(): Int {
         if (!isActive || durationMs <= 0L) return 0
         return ((currentPositionMs() * 100L) / durationMs).toInt().coerceIn(0, 100)
+    }
+
+    fun hasMeaningfulChangeFrom(other: MediaPlaybackState): Boolean {
+        if (isActive != other.isActive ||
+            isPlaying != other.isPlaying ||
+            title != other.title ||
+            artist != other.artist ||
+            packageName != other.packageName ||
+            durationMs != other.durationMs
+        ) {
+            return true
+        }
+        // Detect seek / scrub / track-restart position jumps (> 2.2s drift from previous estimate)
+        val drift = kotlin.math.abs(currentPositionMs() - other.currentPositionMs())
+        return drift > 2200L
     }
 }
 

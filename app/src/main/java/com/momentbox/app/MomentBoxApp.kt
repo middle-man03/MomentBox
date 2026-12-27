@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import com.momentbox.app.data.AppDatabase
+import com.momentbox.app.media.MediaNotificationListener
 
 class MomentBoxApp : Application() {
 
@@ -15,6 +16,7 @@ class MomentBoxApp : Application() {
         super.onCreate()
         database = AppDatabase.getInstance(this)
         createReminderChannel()
+        MediaNotificationListener.ensureServiceConnected(this)
     }
 
     private fun createReminderChannel() {
