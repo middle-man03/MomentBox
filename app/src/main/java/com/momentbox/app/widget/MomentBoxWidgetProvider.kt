@@ -69,9 +69,29 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        val appCtx = context.applicationContext
+        val pendingResult = goAsync()
+        widgetScope.launch {
+            try {
+                val prefs = WidgetPreferences(appCtx)
+                for (id in appWidgetIds) {
+                    prefs.removeWidgetConfig(id)
+                }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val appCtx = context.applicationContext
+        val targetWidgetId = intent.getIntExtra(
+            AppWidgetManager.EXTRA_APPWIDGET_ID,
+            AppWidgetManager.INVALID_APPWIDGET_ID
+        ).takeIf { it > 0 }
         when (intent.action) {
             ACTION_PREV_TRACK -> {
                 val handled = MediaNotificationListener.dispatchTransport(
@@ -102,8 +122,8 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                 widgetScope.launch {
                     try {
                         val prefs = WidgetPreferences(appCtx)
-                        ensureMigratedIfNeeded(appCtx, prefs)
-                        prefs.stepPhoto(-1)
+                        ensureMigratedIfNeeded(appCtx, prefs, targetWidgetId)
+                        prefs.stepPhotoForWidget(targetWidgetId, -1)
                         performSerializedUpdate(appCtx)
                     } finally {
                         pendingResult.finish()
@@ -115,8 +135,8 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                 widgetScope.launch {
                     try {
                         val prefs = WidgetPreferences(appCtx)
-                        ensureMigratedIfNeeded(appCtx, prefs)
-                        prefs.stepPhoto(1)
+                        ensureMigratedIfNeeded(appCtx, prefs, targetWidgetId)
+                        prefs.stepPhotoForWidget(targetWidgetId, 1)
                         performSerializedUpdate(appCtx)
                     } finally {
                         pendingResult.finish()
@@ -127,7 +147,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                 val pendingResult = goAsync()
                 widgetScope.launch {
                     try {
-                        WidgetPreferences(appCtx).toggleDrawer()
+                        WidgetPreferences(appCtx).toggleDrawerForWidget(targetWidgetId)
                         performSerializedUpdate(appCtx)
                     } finally {
                         pendingResult.finish()
@@ -138,7 +158,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                 val pendingResult = goAsync()
                 widgetScope.launch {
                     try {
-                        WidgetPreferences(appCtx).setDrawerTab(DrawerTab.TASKS)
+                        WidgetPreferences(appCtx).setDrawerTabForWidget(targetWidgetId, DrawerTab.TASKS)
                         performSerializedUpdate(appCtx)
                     } finally {
                         pendingResult.finish()
@@ -149,7 +169,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                 val pendingResult = goAsync()
                 widgetScope.launch {
                     try {
-                        WidgetPreferences(appCtx).setDrawerTab(DrawerTab.NOTES)
+                        WidgetPreferences(appCtx).setDrawerTabForWidget(targetWidgetId, DrawerTab.NOTES)
                         performSerializedUpdate(appCtx)
                     } finally {
                         pendingResult.finish()
@@ -242,11 +262,26 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
             requestDirectUpdate(context)
         }
 
-        private suspend fun ensureMigratedIfNeeded(context: Context, prefs: WidgetPreferences) {
-            val cfg = prefs.getConfig()
+        fun getActiveWidgetIds(context: Context): List<Int> {
+            return try {
+                val manager = AppWidgetManager.getInstance(context)
+                manager.getAppWidgetIds(
+                    ComponentName(context, MomentBoxWidgetProvider::class.java)
+                ).toList().sorted()
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        private suspend fun ensureMigratedIfNeeded(
+            context: Context,
+            prefs: WidgetPreferences,
+            widgetId: Int? = null
+        ) {
+            val cfg = prefs.getConfigForWidget(widgetId)
             val resolved = PhotoProcessor.resolvePhotoFiles(context, cfg)
             if (resolved.isNotEmpty() && resolved != cfg.photoFiles) {
-                prefs.saveConfig(cfg.copy(photoFiles = resolved, hasCustomPhoto = true))
+                prefs.saveConfigForWidget(widgetId, cfg.copy(photoFiles = resolved, hasCustomPhoto = true))
             }
         }
 
@@ -268,10 +303,6 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                     if (appWidgetIds.isEmpty()) return
 
                     val prefs = WidgetPreferences(context)
-                    ensureMigratedIfNeeded(context, prefs)
-                    val config = prefs.getConfig()
-                    val palette = config.palette
-
                     val liveMedia = MediaNotificationListener.readLiveMediaState(context)
                     val media = if (liveMedia != null) {
                         val stored = prefs.getMediaState()
@@ -291,26 +322,10 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                     val notesCount = noteDao.countAll()
                     val drawerTasks = reminderDao.getDrawerTasks(limit = 3)
                     val drawerNotes = noteDao.getDrawerNotes(limit = 2)
+                    val spotifyOpenPending = buildSpotifyActivityPendingIntent(context)
 
-                    val photoFiles = PhotoProcessor.resolvePhotoFiles(context, config)
-                    val totalPhotos = photoFiles.size
-                    val activePhotoIdx = if (totalPhotos > 0) {
-                        config.activePhotoIndex.coerceIn(0, totalPhotos - 1)
-                    } else 0
-
-                    // Full 1280px 32-bit ARGB_8888 HD photo delivered via FileProvider content:// URI!
-                    val hdPhotoUri = PhotoProcessor.renderWidgetPhotoUri(context, config)
-                    val fallbackBitmap = if (hdPhotoUri == null) {
-                        PhotoProcessor.renderEditorialPhoto(context, config, width = 480, height = 254)
-                    } else null
-
-                    val squareDots = palette == EditorialPalette.NOTHING || palette == EditorialPalette.TE_PAPER
-                    val dotsBitmap = if (totalPhotos >= 2) {
-                        PhotoProcessor.renderDotsStrip(totalPhotos, activePhotoIdx, palette.dotActiveHex, square = squareDots)
-                    } else null
-
-                    // Read cached lyrics (<1ms, non-blocking) and kick off background LRCLIB fetch if needed
-                    val cachedLyrics = if (media.isActive && config.lyricsEnabled) {
+                    // Read cached lyrics once (<1ms, non-blocking) and kick off background LRCLIB fetch if needed
+                    val cachedLyrics = if (media.isActive) {
                         val local = LyricsRepository.getCachedOnly(context, media.title, media.artist, media.durationMs)
                         if (local == null && LyricsRepository.shouldAttemptFetch(context, media.title, media.artist, media.durationMs)) {
                             val fetchTitle = media.title
@@ -327,18 +342,38 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         local
                     } else null
 
-                    val lyricSpannable = LyricsRepository.buildWidgetLyricSpannable(
-                        media = media,
-                        lyrics = cachedLyrics,
-                        palette = palette,
-                        lyricsEnabled = config.lyricsEnabled
-                    )
-
-                    val layoutResId = layoutForArchetype(palette.archetype)
-                    val spotifyOpenPending = buildSpotifyActivityPendingIntent(context)
-                    val counterStr = String.format(Locale.US, "%02d/%02d", activePhotoIdx + 1, totalPhotos.coerceAtLeast(1))
-
                     for (widgetId in appWidgetIds) {
+                        ensureMigratedIfNeeded(context, prefs, widgetId)
+                        val config = prefs.getConfigForWidget(widgetId)
+                        val palette = config.palette
+
+                        val photoFiles = PhotoProcessor.resolvePhotoFiles(context, config)
+                        val totalPhotos = photoFiles.size
+                        val activePhotoIdx = if (totalPhotos > 0) {
+                            config.activePhotoIndex.coerceIn(0, totalPhotos - 1)
+                        } else 0
+
+                        // Full 1280px 32-bit ARGB_8888 HD photo delivered via FileProvider content:// URI!
+                        val hdPhotoUri = PhotoProcessor.renderWidgetPhotoUri(context, config)
+                        val fallbackBitmap = if (hdPhotoUri == null) {
+                            PhotoProcessor.renderEditorialPhoto(context, config, width = 480, height = 254)
+                        } else null
+
+                        val squareDots = palette == EditorialPalette.NOTHING || palette == EditorialPalette.TE_PAPER
+                        val dotsBitmap = if (totalPhotos >= 2) {
+                            PhotoProcessor.renderDotsStrip(totalPhotos, activePhotoIdx, palette.dotActiveHex, square = squareDots)
+                        } else null
+
+                        val lyricSpannable = LyricsRepository.buildWidgetLyricSpannable(
+                            media = media,
+                            lyrics = if (config.lyricsEnabled) cachedLyrics else null,
+                            palette = palette,
+                            lyricsEnabled = config.lyricsEnabled
+                        )
+
+                        val layoutResId = layoutForArchetype(palette.archetype)
+                        val counterStr = String.format(Locale.US, "%02d/%02d", activePhotoIdx + 1, totalPhotos.coerceAtLeast(1))
+
                         val options = manager.getAppWidgetOptions(widgetId)
                         val minHeightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 220)
                         val isTallWidget = minHeightDp >= 285
@@ -413,7 +448,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         }
                         views.setOnClickPendingIntent(
                             R.id.widget_quote_text,
-                            openAppPendingIntent(context, tab = 0, subTab = null, reqOffset = 10 + widgetId)
+                            openAppPendingIntent(context, tab = 0, subTab = null, reqOffset = 10 + widgetId, widgetId = widgetId)
                         )
 
                         // 3. 1.5K HD Photo Attachment + Rounded Clip Outline
@@ -427,7 +462,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         }
                         views.setOnClickPendingIntent(
                             R.id.widget_bg_image,
-                            openAppPendingIntent(context, tab = 0, subTab = null, reqOffset = 20 + widgetId)
+                            openAppPendingIntent(context, tab = 0, subTab = null, reqOffset = 20 + widgetId, widgetId = widgetId)
                         )
 
                         if (totalPhotos >= 2) {
@@ -451,11 +486,11 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                             views.setViewVisibility(R.id.widget_btn_next_photo, View.VISIBLE)
                             views.setOnClickPendingIntent(
                                 R.id.widget_btn_prev_photo,
-                                actionBroadcast(context, ACTION_PREV_PHOTO, 1100 + widgetId)
+                                actionBroadcast(context, ACTION_PREV_PHOTO, 1100 + widgetId, widgetId)
                             )
                             views.setOnClickPendingIntent(
                                 R.id.widget_btn_next_photo,
-                                actionBroadcast(context, ACTION_NEXT_PHOTO, 1200 + widgetId)
+                                actionBroadcast(context, ACTION_NEXT_PHOTO, 1200 + widgetId, widgetId)
                             )
                             if (dotsBitmap != null) {
                                 views.setViewVisibility(R.id.widget_photo_dots, View.VISIBLE)
@@ -538,7 +573,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         views.setTextViewText(R.id.widget_lyric_text, lyricSpannable)
                         views.setOnClickPendingIntent(
                             R.id.widget_lyric_text,
-                            openAppPendingIntent(context, tab = 2, subTab = null, reqOffset = 30 + widgetId)
+                            openAppPendingIntent(context, tab = 2, subTab = null, reqOffset = 30 + widgetId, widgetId = widgetId)
                         )
 
                         val arrow = if (config.drawerOpen) "▴" else "▾"
@@ -552,7 +587,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
                         views.setInt(R.id.widget_btn_drawer_pill, "setBackgroundResource", palette.pillRes)
                         views.setOnClickPendingIntent(
                             R.id.widget_btn_drawer_pill,
-                            actionBroadcast(context, ACTION_TOGGLE_DRAWER, 1300 + widgetId)
+                            actionBroadcast(context, ACTION_TOGGLE_DRAWER, 1300 + widgetId, widgetId)
                         )
 
                         // 6. Spotify Row: Status Dot + Track Label + Prev / Play-Pause / Next
@@ -713,7 +748,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
             views.setTextColor(tabTasksId, if (isTasksTab) palette.tabActiveTextHex else palette.mutedHex)
             views.setOnClickPendingIntent(
                 tabTasksId,
-                actionBroadcast(context, ACTION_SWITCH_DRAWER_TASKS, 1810 + widgetId + if (isInline) 0 else 50)
+                actionBroadcast(context, ACTION_SWITCH_DRAWER_TASKS, 1810 + widgetId + if (isInline) 0 else 50, widgetId)
             )
 
             views.setTextViewText(tabNotesId, "✎ Catatan ($notesCount)")
@@ -721,7 +756,7 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
             views.setTextColor(tabNotesId, if (!isTasksTab) palette.tabActiveTextHex else palette.mutedHex)
             views.setOnClickPendingIntent(
                 tabNotesId,
-                actionBroadcast(context, ACTION_SWITCH_DRAWER_NOTES, 1820 + widgetId + if (isInline) 0 else 50)
+                actionBroadcast(context, ACTION_SWITCH_DRAWER_NOTES, 1820 + widgetId + if (isInline) 0 else 50, widgetId)
             )
 
             views.setInt(addBtnId, "setBackgroundResource", palette.rowRes)
@@ -855,9 +890,17 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun actionBroadcast(context: Context, action: String, reqCode: Int): PendingIntent {
+        private fun actionBroadcast(
+            context: Context,
+            action: String,
+            reqCode: Int,
+            widgetId: Int? = null
+        ): PendingIntent {
             val intent = Intent(context, MomentBoxWidgetProvider::class.java).apply {
                 this.action = action
+                if (widgetId != null && widgetId > 0) {
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                }
             }
             return PendingIntent.getBroadcast(
                 context,
@@ -871,12 +914,16 @@ class MomentBoxWidgetProvider : AppWidgetProvider() {
             context: Context,
             tab: Int,
             subTab: String?,
-            reqOffset: Int
+            reqOffset: Int,
+            widgetId: Int? = null
         ): PendingIntent {
             val intent = Intent(context, MainActivity::class.java).apply {
                 putExtra(MainActivity.EXTRA_OPEN_TAB, tab)
                 if (!subTab.isNullOrBlank()) {
                     putExtra(MainActivity.EXTRA_OPEN_SUBTAB, subTab)
+                }
+                if (widgetId != null && widgetId > 0) {
+                    putExtra(MainActivity.EXTRA_WIDGET_ID, widgetId)
                 }
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }

@@ -59,6 +59,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -132,6 +133,7 @@ class MainActivity : ComponentActivity() {
 
     private val navTabState = mutableIntStateOf(0)
     private val navSubTabState = mutableStateOf(DrawerTab.NOTES)
+    private val navWidgetIdState = mutableStateOf<Int?>(null)
     private val navTriggerState = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -152,6 +154,7 @@ class MainActivity : ComponentActivity() {
                 MomentBoxRoot(
                     externalTab = navTabState.intValue,
                     externalSubTab = navSubTabState.value,
+                    externalWidgetId = navWidgetIdState.value,
                     externalNavTrigger = navTriggerState.intValue
                 )
             }
@@ -166,8 +169,14 @@ class MainActivity : ComponentActivity() {
 
     private fun applyNavigationIntent(intent: Intent?) {
         if (intent == null) return
-        if (intent.hasExtra(EXTRA_OPEN_TAB)) {
-            navTabState.intValue = intent.getIntExtra(EXTRA_OPEN_TAB, 0)
+        val wId = intent.getIntExtra(EXTRA_WIDGET_ID, -1).takeIf { it > 0 }
+        if (wId != null) {
+            navWidgetIdState.value = wId
+        }
+        if (intent.hasExtra(EXTRA_OPEN_TAB) || wId != null) {
+            if (intent.hasExtra(EXTRA_OPEN_TAB)) {
+                navTabState.intValue = intent.getIntExtra(EXTRA_OPEN_TAB, 0)
+            }
             val sub = intent.getStringExtra(EXTRA_OPEN_SUBTAB)
             if (!sub.isNullOrBlank()) {
                 navSubTabState.value = DrawerTab.fromId(sub)
@@ -179,6 +188,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_OPEN_TAB = "extra_open_tab"
         const val EXTRA_OPEN_SUBTAB = "extra_open_subtab"
+        const val EXTRA_WIDGET_ID = "extra_widget_id"
     }
 }
 
@@ -204,21 +214,46 @@ private fun MomentBoxStudioAppTheme(content: @Composable () -> Unit) {
 private fun MomentBoxRoot(
     externalTab: Int,
     externalSubTab: DrawerTab,
+    externalWidgetId: Int?,
     externalNavTrigger: Int
 ) {
     var selectedTab by remember { mutableIntStateOf(externalTab) }
     var selectedSubTab by remember { mutableStateOf(externalSubTab) }
 
-    LaunchedEffect(externalNavTrigger) {
-        selectedTab = externalTab
-        selectedSubTab = externalSubTab
-    }
-
     val context = LocalContext.current
     val app = context.applicationContext as MomentBoxApp
     val prefs = remember { WidgetPreferences(context) }
 
-    val loadedConfig by prefs.configFlow.collectAsState(initial = null)
+    var activeWidgetIds by remember {
+        mutableStateOf(MomentBoxWidgetProvider.getActiveWidgetIds(context))
+    }
+    var selectedWidgetId by remember {
+        mutableStateOf(
+            externalWidgetId?.takeIf { it in activeWidgetIds } ?: activeWidgetIds.firstOrNull()
+        )
+    }
+
+    LaunchedEffect(externalNavTrigger) {
+        selectedTab = externalTab
+        selectedSubTab = externalSubTab
+        val freshIds = MomentBoxWidgetProvider.getActiveWidgetIds(context)
+        activeWidgetIds = freshIds
+        if (externalWidgetId != null && externalWidgetId in freshIds) {
+            selectedWidgetId = externalWidgetId
+        } else if (selectedWidgetId == null || selectedWidgetId !in freshIds) {
+            selectedWidgetId = freshIds.firstOrNull()
+        }
+    }
+
+    val widgetConfigFlow = remember(selectedWidgetId) {
+        prefs.configFlowForWidget(selectedWidgetId)
+    }
+    val loadedConfig by widgetConfigFlow.collectAsState(initial = null)
+    val allWidgetConfigsFlow = remember(activeWidgetIds) {
+        prefs.allWidgetConfigsFlow(activeWidgetIds)
+    }
+    val allWidgetConfigs by allWidgetConfigsFlow.collectAsState(initial = emptyMap())
+
     val mediaFlowState by prefs.mediaFlow.collectAsState(initial = MediaPlaybackState())
     var liveMediaOverride by remember { mutableStateOf<MediaPlaybackState?>(null) }
     val mediaState = liveMediaOverride ?: mediaFlowState
@@ -226,13 +261,13 @@ private fun MomentBoxRoot(
     val reminders by app.database.reminderDao().observeAll().collectAsState(initial = emptyList())
     val notes by app.database.noteDao().observeAll().collectAsState(initial = emptyList())
 
-    LaunchedEffect(loadedConfig != null) {
+    LaunchedEffect(loadedConfig != null, selectedWidgetId) {
         val cfg = loadedConfig ?: return@LaunchedEffect
         val recovered = withContext(Dispatchers.IO) {
             PhotoProcessor.resolvePhotoFiles(context, cfg)
         }
         if (recovered.isNotEmpty() && recovered != cfg.photoFiles) {
-            prefs.saveConfig(cfg.copy(photoFiles = recovered, hasCustomPhoto = true))
+            prefs.saveConfigForWidget(selectedWidgetId, cfg.copy(photoFiles = recovered, hasCustomPhoto = true))
         }
         val live = withContext(Dispatchers.IO) {
             MediaNotificationListener.readLiveMediaState(context)
@@ -280,12 +315,26 @@ private fun MomentBoxRoot(
                 when (selectedTab) {
                     0 -> WidgetStudioScreen(
                         savedConfig = readyConfig,
+                        selectedWidgetId = selectedWidgetId,
+                        activeWidgetIds = activeWidgetIds,
+                        allWidgetConfigs = allWidgetConfigs,
+                        onSelectWidget = { newId ->
+                            selectedWidgetId = newId
+                        },
+                        onRefreshWidgets = {
+                            val fresh = MomentBoxWidgetProvider.getActiveWidgetIds(context)
+                            activeWidgetIds = fresh
+                            if (selectedWidgetId == null || selectedWidgetId !in fresh) {
+                                selectedWidgetId = fresh.firstOrNull()
+                            }
+                            MomentBoxWidgetProvider.requestDirectUpdate(context)
+                        },
                         prefs = prefs,
                         reminders = reminders,
                         notes = notes,
                         mediaState = mediaState,
                         onSave = { config ->
-                            prefs.saveConfig(config)
+                            prefs.saveConfigForWidget(selectedWidgetId, config)
                             MomentBoxWidgetProvider.requestDirectUpdate(context)
                         },
                         onToggleTaskFromPreview = { item ->
@@ -403,6 +452,11 @@ private fun MomentBoxRoot(
 @Composable
 private fun WidgetStudioScreen(
     savedConfig: WidgetConfig,
+    selectedWidgetId: Int?,
+    activeWidgetIds: List<Int>,
+    allWidgetConfigs: Map<Int, WidgetConfig>,
+    onSelectWidget: (Int) -> Unit,
+    onRefreshWidgets: () -> Unit,
     prefs: WidgetPreferences,
     reminders: List<ReminderEntity>,
     notes: List<NoteEntity>,
@@ -413,13 +467,19 @@ private fun WidgetStudioScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var draft by remember { mutableStateOf(savedConfig) }
-    var themeModeTabLight by remember { mutableStateOf(savedConfig.palette.isLight) }
-    var previewDrawerOpen by remember { mutableStateOf(false) }
-    var previewDrawerTab by remember { mutableStateOf(savedConfig.drawerTab) }
+    var draft by remember(selectedWidgetId) { mutableStateOf(savedConfig) }
+    var themeModeTabLight by remember(selectedWidgetId) { mutableStateOf(savedConfig.palette.isLight) }
+    var previewDrawerOpen by remember(selectedWidgetId) { mutableStateOf(savedConfig.drawerOpen) }
+    var previewDrawerTab by remember(selectedWidgetId) { mutableStateOf(savedConfig.drawerTab) }
     var photoVersion by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(savedConfig.photoFiles, savedConfig.activePhotoIndex, savedConfig.drawerOpen, savedConfig.drawerTab) {
+    LaunchedEffect(
+        selectedWidgetId,
+        savedConfig.photoFiles,
+        savedConfig.activePhotoIndex,
+        savedConfig.drawerOpen,
+        savedConfig.drawerTab
+    ) {
         var updated = draft
         if (savedConfig.photoFiles.isNotEmpty() && savedConfig.photoFiles != updated.photoFiles) {
             updated = updated.copy(
@@ -437,13 +497,15 @@ private fun WidgetStudioScreen(
                 drawerOpen = savedConfig.drawerOpen,
                 drawerTab = savedConfig.drawerTab
             )
+            previewDrawerOpen = savedConfig.drawerOpen
+            previewDrawerTab = savedConfig.drawerTab
         }
         if (updated != draft) {
             draft = updated
         }
     }
 
-    LaunchedEffect(draft) {
+    LaunchedEffect(draft, selectedWidgetId) {
         if (draft != savedConfig) {
             delay(260L)
             onSave(draft)
@@ -453,10 +515,16 @@ private fun WidgetStudioScreen(
     var activeLyrics by remember { mutableStateOf<TrackLyrics?>(null) }
     var liveTickMs by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(mediaState.title, mediaState.artist, mediaState.isActive) {
+    LaunchedEffect(mediaState.title, mediaState.artist, mediaState.durationMs, mediaState.isActive) {
         if (mediaState.isActive && mediaState.title.isNotBlank()) {
             activeLyrics = withContext(Dispatchers.IO) {
-                LyricsRepository.getOrFetch(context, mediaState.title, mediaState.artist, mediaState.durationMs)
+                LyricsRepository.getOrFetch(
+                    context,
+                    mediaState.title,
+                    mediaState.artist,
+                    mediaState.durationMs,
+                    mediaState.album
+                )
             }
         } else {
             activeLyrics = null
@@ -494,7 +562,7 @@ private fun WidgetStudioScreen(
         if (uris.isNotEmpty()) {
             scope.launch {
                 val (beforeSize, updatedList) = withContext(Dispatchers.IO) {
-                    val diskCfg = prefs.getConfig()
+                    val diskCfg = prefs.getConfigForWidget(selectedWidgetId)
                     val baseFiles = if (draft.photoFiles.isNotEmpty()) draft.photoFiles else diskCfg.photoFiles
                     baseFiles.size to PhotoProcessor.addPhotos(context, uris, baseFiles)
                 }
@@ -541,17 +609,67 @@ private fun WidgetStudioScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column {
-            Text(
-                "Studio Widget · 20 Tema HD",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                "${pal.num} · ${pal.displayName} (${if (pal.isLight) "Mode Terang" else "Mode Gelap"}) · Render 1.5K 32-bit",
-                fontSize = 12.sp,
-                color = Color(0xFF94A3B8)
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "hays! Studio · 20 Tema HD",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "${pal.num} · ${pal.displayName} (${if (pal.isLight) "Mode Terang" else "Mode Gelap"})",
+                    fontSize = 12.sp,
+                    color = Color(0xFF94A3B8)
+                )
+            }
+            OutlinedButton(
+                onClick = onRefreshWidgets,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh Widget", modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    if (activeWidgetIds.isEmpty()) "Deteksi" else "${activeWidgetIds.size} Widget",
+                    fontSize = 11.5.sp
+                )
+            }
+        }
+
+        // Multi-Widget Selector Bar (each home screen widget has its own independent theme, photos & quote!)
+        if (activeWidgetIds.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    itemsIndexed(activeWidgetIds) { idx, wId ->
+                        val isSel = wId == selectedWidgetId
+                        val wCfg = allWidgetConfigs[wId]
+                        val themeShort = wCfg?.palette?.displayName?.split(" ")?.firstOrNull() ?: "Tema"
+                        FilterChip(
+                            selected = isSel,
+                            onClick = { onSelectWidget(wId) },
+                            label = {
+                                Text(
+                                    "Widget #${idx + 1} · $themeShort",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal
+                                )
+                            }
+                        )
+                    }
+                }
+                Text(
+                    if (activeWidgetIds.size >= 2) {
+                        "Tiap widget punya tema, foto, quote, & laci terpisah. Pilih widget di atas untuk mengedit."
+                    } else {
+                        "Tips: Pasang widget hays! kedua di layar utama untuk atur tema, foto, & isi berbeda."
+                    },
+                    fontSize = 11.sp,
+                    color = Color(0xFF94A3B8)
+                )
+            }
         }
 
         // Live 1:1 Archetype-Accurate Preview Stage
@@ -1350,7 +1468,7 @@ private fun LiveThemePreviewCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            displayQuote.ifBlank { "MomentBox" },
+                            displayQuote.ifBlank { "hays!" },
                             fontSize = 10.5.sp,
                             fontFamily = FontFamily.Serif,
                             color = textColor,

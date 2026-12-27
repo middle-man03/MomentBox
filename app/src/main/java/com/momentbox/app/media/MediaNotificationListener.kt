@@ -281,9 +281,8 @@ class MediaNotificationListener : NotificationListenerService() {
                     val hadPrevious = lastTrackKey.isNotEmpty()
                     lastTrackKey = trackKey
                     lastLyricRenderKey = ""
-                    val cfg = prefs.getConfig()
-                    if (hadPrevious && cfg.autoSlideOnTrack) {
-                        prefs.stepPhoto(1)
+                    if (hadPrevious) {
+                        stepAutoSlideWidgets(this@MediaNotificationListener, prefs)
                     }
                 }
 
@@ -299,12 +298,14 @@ class MediaNotificationListener : NotificationListenerService() {
                     val fetchTitle = state.title
                     val fetchArtist = state.artist
                     val fetchDur = state.durationMs
+                    val fetchAlbum = state.album
                     scope.launch {
                         val fetched = LyricsRepository.getOrFetch(
                             this@MediaNotificationListener,
                             fetchTitle,
                             fetchArtist,
-                            fetchDur
+                            fetchDur,
+                            fetchAlbum
                         )
                         if (fetched != null && (fetched.hasSynced || fetched.hasPlain)) {
                             lastLyricRenderKey = ""
@@ -356,8 +357,8 @@ class MediaNotificationListener : NotificationListenerService() {
                             val hadPrev = lastTrackKey.isNotEmpty()
                             lastTrackKey = trackKey
                             lastLyricRenderKey = ""
-                            if (hadPrev && prefs.getConfig().autoSlideOnTrack) {
-                                prefs.stepPhoto(1)
+                            if (hadPrev) {
+                                stepAutoSlideWidgets(this@MediaNotificationListener, prefs)
                             }
                         }
 
@@ -381,11 +382,9 @@ class MediaNotificationListener : NotificationListenerService() {
                 }
                 idleTicks = 0
 
-                val config = prefs.getConfig()
-                val includeProgressBar = config.palette == EditorialPalette.BRAUN ||
-                    config.palette == EditorialPalette.RAMS_SNOW
+                val (anyLyricsEnabled, includeProgressBar) = inspectActiveWidgetNeeds(this@MediaNotificationListener, prefs)
 
-                if (config.lyricsEnabled) {
+                if (anyLyricsEnabled) {
                     val lyrics = LyricsRepository.getCachedOnly(
                         this@MediaNotificationListener,
                         media.title,
@@ -402,12 +401,14 @@ class MediaNotificationListener : NotificationListenerService() {
                         val fetchTitle = media.title
                         val fetchArtist = media.artist
                         val fetchDur = media.durationMs
+                        val fetchAlbum = media.album
                         launch {
                             val fetched = LyricsRepository.getOrFetch(
                                 this@MediaNotificationListener,
                                 fetchTitle,
                                 fetchArtist,
-                                fetchDur
+                                fetchDur,
+                                fetchAlbum
                             )
                             if (fetched != null && (fetched.hasSynced || fetched.hasPlain)) {
                                 lastLyricRenderKey = ""
@@ -458,6 +459,41 @@ class MediaNotificationListener : NotificationListenerService() {
         private var lastFallbackRenderKey: String = ""
 
         fun isServiceBound(): Boolean = instance != null
+
+        private suspend fun stepAutoSlideWidgets(context: Context, prefs: WidgetPreferences) {
+            val ids = MomentBoxWidgetProvider.getActiveWidgetIds(context)
+            if (ids.isEmpty()) {
+                if (prefs.getConfig().autoSlideOnTrack) prefs.stepPhoto(1)
+                return
+            }
+            for (id in ids) {
+                if (prefs.getConfigForWidget(id).autoSlideOnTrack) {
+                    prefs.stepPhotoForWidget(id, 1)
+                }
+            }
+        }
+
+        private suspend fun inspectActiveWidgetNeeds(
+            context: Context,
+            prefs: WidgetPreferences
+        ): Pair<Boolean, Boolean> {
+            val ids = MomentBoxWidgetProvider.getActiveWidgetIds(context)
+            if (ids.isEmpty()) {
+                val cfg = prefs.getConfig()
+                val bar = cfg.palette == EditorialPalette.BRAUN || cfg.palette == EditorialPalette.RAMS_SNOW
+                return cfg.lyricsEnabled to bar
+            }
+            var anyLyrics = false
+            var anyBar = false
+            for (id in ids) {
+                val cfg = prefs.getConfigForWidget(id)
+                if (cfg.lyricsEnabled) anyLyrics = true
+                if (cfg.palette == EditorialPalette.BRAUN || cfg.palette == EditorialPalette.RAMS_SNOW) {
+                    anyBar = true
+                }
+            }
+            return anyLyrics to anyBar
+        }
 
         private fun isSpotifyPackage(pkg: String?): Boolean {
             return pkg != null && (pkg == SPOTIFY_PACKAGE || pkg.startsWith("com.spotify."))

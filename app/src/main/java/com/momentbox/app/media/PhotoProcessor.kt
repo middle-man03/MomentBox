@@ -280,14 +280,17 @@ object PhotoProcessor {
                 }
                 bmp.recycle()
                 tmpFile.renameTo(outFile)
-                pruneOldRenders(dir, keepNewest = 4)
+                pruneOldRenders(dir, keepNewest = 12)
             }
 
             val uri = FileProvider.getUriForFile(context, FILE_PROVIDER_AUTHORITY, outFile)
             val uriStr = uri.toString()
-            if (uriStr != lastGrantedUri) {
+            if (grantedUris.add(uriStr)) {
                 grantReadToLaunchers(context, uri)
-                lastGrantedUri = uriStr
+                if (grantedUris.size > 24) {
+                    grantedUris.clear()
+                    grantedUris.add(uriStr)
+                }
             }
             uri
         } catch (_: Exception) {
@@ -295,8 +298,7 @@ object PhotoProcessor {
         }
     }
 
-    @Volatile
-    private var lastGrantedUri: String? = null
+    private val grantedUris: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
     private fun pruneOldRenders(dir: File, keepNewest: Int) {
         val list = dir.listFiles { f -> f.isFile && f.name.startsWith("hd_") }
