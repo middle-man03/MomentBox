@@ -1,16 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Internet is used ONLY to fetch & cache synced lyrics from LRCLIB (graceful offline fallback) -->
+    <!-- Internet is used ONLY for LRCLIB lyrics & Open-Meteo free weather (graceful offline fallback) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
 
-    <!-- Package visibility for Spotify launch AND granting FileProvider HD image URI read access to Home Launchers -->
+    <!-- Package visibility for Spotify, WA, Gmail AND FileProvider HD image URI read access to Home Launchers -->
     <queries>
         <package android:name="com.spotify.music" />
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="com.google.android.gm" />
         <package android:name="com.miui.home" />
         <package android:name="com.mi.android.globallauncher" />
         <intent>
@@ -49,7 +57,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Home Screen Widget (20 Themes, Tasks + Notes Drawer, 1.5K HD Photo) -->
+        <!-- Home Screen Widget (20 Themes, Modular Hub, 1.5K HD Photo) -->
         <receiver
             android:name=".widget.MomentBoxWidgetProvider"
             android:exported="true"
@@ -68,13 +76,15 @@
                 <action android:name="com.momentbox.app.ACTION_COMPLETE_REMINDER" />
                 <action android:name="com.momentbox.app.ACTION_OPEN_SPOTIFY" />
                 <action android:name="com.momentbox.app.ACTION_REFRESH_WIDGET" />
+                <action android:name="com.momentbox.app.ACTION_TOGGLE_POMODORO" />
+                <action android:name="com.momentbox.app.ACTION_TOGGLE_DISCREET" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/moment_widget_info" />
         </receiver>
 
-        <!-- Offline Spotify / MediaSession Listener -->
+        <!-- Offline Spotify / MediaSession + Priority WA/Gmail Notification Listener -->
         <service
             android:name=".media.MediaNotificationListener"
             android:exported="true"
@@ -95,7 +105,17 @@
             android:name=".widget.ThemeAutoSwitchReceiver"
             android:exported="false" />
 
-        <!-- Re-schedule reminders and auto-switch after reboot -->
+        <!-- Pomodoro Focus Completion Receiver -->
+        <receiver
+            android:name=".hub.PomodoroAlarmReceiver"
+            android:exported="false" />
+
+        <!-- 20-Minute Weather & Hub Module Refresh Receiver -->
+        <receiver
+            android:name=".hub.ModuleRefreshReceiver"
+            android:exported="false" />
+
+        <!-- Re-schedule reminders, auto-switch, and 20-min hub refresh after reboot -->
         <receiver
             android:name=".reminder.BootReceiver"
             android:exported="true">

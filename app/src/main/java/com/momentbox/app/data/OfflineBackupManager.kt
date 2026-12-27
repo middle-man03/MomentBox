@@ -35,7 +35,7 @@ data class BackupSummary(
  */
 object OfflineBackupManager {
 
-    private const val BACKUP_FORMAT_VERSION = 1
+    private const val BACKUP_FORMAT_VERSION = 2
     private const val MANIFEST_ENTRY = "backup.json"
     private const val PHOTOS_PREFIX = "photos/"
     private const val MOMENTS_PREFIX = "moments/"
@@ -55,6 +55,8 @@ object OfflineBackupManager {
             val moments = db.momentDao().observeAll().first()
             val notes = db.noteDao().observeAll().first()
             val reminders = db.reminderDao().observeAll().first()
+            val countdowns = db.countdownDao().getAllSync()
+            val expenses = db.expenseDao().observeAll().first()
             val prefsJson = prefs.exportBackupJson()
 
             val momentsArr = JSONArray().apply {
@@ -95,6 +97,27 @@ object OfflineBackupManager {
                 }
             }
 
+            val countdownsArr = JSONArray().apply {
+                for (c in countdowns) {
+                    put(JSONObject().apply {
+                        put("title", c.title)
+                        put("targetDateMillis", c.targetDateMillis)
+                        put("createdAtMillis", c.createdAtMillis)
+                    })
+                }
+            }
+
+            val expensesArr = JSONArray().apply {
+                for (e in expenses) {
+                    put(JSONObject().apply {
+                        put("title", e.title)
+                        put("category", e.category)
+                        put("amount", e.amount)
+                        put("createdAtMillis", e.createdAtMillis)
+                    })
+                }
+            }
+
             val root = JSONObject().apply {
                 put("formatVersion", BACKUP_FORMAT_VERSION)
                 put("app", "hays!")
@@ -102,6 +125,8 @@ object OfflineBackupManager {
                 put("moments", momentsArr)
                 put("notes", notesArr)
                 put("reminders", remindersArr)
+                put("countdowns", countdownsArr)
+                put("expenses", expensesArr)
                 put("widgetPrefs", prefsJson)
             }
 
@@ -287,6 +312,56 @@ object OfflineBackupManager {
                             ReminderScheduler.schedule(appCtx, entity.copy(id = newId))
                         }
                         addedReminders++
+                    }
+                }
+            }
+
+            // Restore Countdowns (deduplicated by title + targetDateMillis)
+            val existingCountdowns = db.countdownDao().getAllSync()
+                .map { "${it.title}|${it.targetDateMillis}" }
+                .toHashSet()
+            val countdownsArr = root.optJSONArray("countdowns")
+            if (countdownsArr != null) {
+                for (i in 0 until countdownsArr.length()) {
+                    val o = countdownsArr.optJSONObject(i) ?: continue
+                    val title = o.optString("title", "")
+                    val target = o.optLong("targetDateMillis", 0L)
+                    if (title.isBlank() || target <= 0L) continue
+                    if (existingCountdowns.add("$title|$target")) {
+                        db.countdownDao().insert(
+                            CountdownEntity(
+                                id = 0L,
+                                title = title,
+                                targetDateMillis = target,
+                                createdAtMillis = o.optLong("createdAtMillis", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Restore Expenses (deduplicated by title + amount + createdAtMillis)
+            val existingExpenses = db.expenseDao().observeAll().first()
+                .map { "${it.title}|${it.amount}|${it.createdAtMillis}" }
+                .toHashSet()
+            val expensesArr = root.optJSONArray("expenses")
+            if (expensesArr != null) {
+                for (i in 0 until expensesArr.length()) {
+                    val o = expensesArr.optJSONObject(i) ?: continue
+                    val title = o.optString("title", "")
+                    val amt = o.optLong("amount", 0L)
+                    val created = o.optLong("createdAtMillis", System.currentTimeMillis())
+                    if (title.isBlank() || amt <= 0L) continue
+                    if (existingExpenses.add("$title|$amt|$created")) {
+                        db.expenseDao().insert(
+                            ExpenseEntity(
+                                id = 0L,
+                                title = title,
+                                category = o.optString("category", "Lainnya"),
+                                amount = amt,
+                                createdAtMillis = created
+                            )
+                        )
                     }
                 }
             }

@@ -138,6 +138,7 @@ class MediaNotificationListener : NotificationListenerService() {
                 refreshActiveSessionOnMain()
             }
         }
+        handlePriorityNotificationPosted(sbn)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -145,6 +146,63 @@ class MediaNotificationListener : NotificationListenerService() {
         if (isSpotifyPackage(sbn.packageName) || sbn.packageName == activeController?.packageName) {
             mainHandler.post {
                 refreshActiveSessionOnMain()
+            }
+        }
+        handlePriorityNotificationRemoved(sbn)
+    }
+
+    private fun handlePriorityNotificationPosted(sbn: StatusBarNotification) {
+        val pkg = sbn.packageName ?: return
+        val isWa = pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b"
+        val isGmail = pkg == "com.google.android.gm"
+        if (!isWa && !isGmail) return
+        val notif = sbn.notification ?: return
+        if ((notif.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0) return
+
+        val extras = notif.extras ?: return
+        val title = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val text = (extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)
+            ?: extras.getCharSequence(android.app.Notification.EXTRA_TEXT))?.toString()?.trim().orEmpty()
+        if (title.isEmpty() && text.isEmpty()) return
+
+        val key = sbn.key ?: "$pkg:$title"
+        val source = if (isWa) "WA" else "Gmail"
+        val combinedLower = "$title $text".lowercase(java.util.Locale.getDefault())
+
+        scope.launch {
+            try {
+                val hubPrefs = com.momentbox.app.data.HaysHubPreferences(this@MediaNotificationListener)
+                val hub = hubPrefs.getState()
+                val rawKeywords = if (isWa) hub.priorityWaKeywords else hub.priorityGmailKeywords
+                val keywords = rawKeywords.split(",").map { it.trim().lowercase(java.util.Locale.getDefault()) }.filter { it.isNotEmpty() }
+                val matched = keywords.isEmpty() || keywords.any { kw -> combinedLower.contains(kw) }
+                if (!matched) return@launch
+
+                hubPrefs.upsertPriorityMessage(
+                    com.momentbox.app.data.PriorityMessage(
+                        key = key,
+                        source = source,
+                        sender = title.take(36),
+                        snippet = text.replace("\n", " ").take(90),
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                )
+                MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun handlePriorityNotificationRemoved(sbn: StatusBarNotification) {
+        val pkg = sbn.packageName ?: return
+        if (pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b" && pkg != "com.google.android.gm") return
+        val key = sbn.key ?: return
+        scope.launch {
+            try {
+                val hubPrefs = com.momentbox.app.data.HaysHubPreferences(this@MediaNotificationListener)
+                hubPrefs.removePriorityMessage(key)
+                MomentBoxWidgetProvider.requestDirectUpdate(this@MediaNotificationListener)
+            } catch (_: Exception) {
             }
         }
     }
