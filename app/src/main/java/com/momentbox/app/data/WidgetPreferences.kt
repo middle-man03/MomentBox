@@ -1175,6 +1175,7 @@ class WidgetPreferences(private val context: Context) {
                 prefs[Keys.NIGHT_START_HOUR] = config.nightStartHour
             }
         }
+        com.momentbox.app.widget.ThemeAutoSwitchScheduler.scheduleNextBlocking(context)
     }
 
     suspend fun stepPhoto(delta: Int) {
@@ -1240,6 +1241,46 @@ class WidgetPreferences(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs.remove(widgetConfigKey(widgetId))
         }
+        com.momentbox.app.widget.ThemeAutoSwitchScheduler.scheduleNextBlocking(context)
+    }
+
+    suspend fun exportBackupJson(): JSONObject {
+        val prefs = context.dataStore.data.first()
+        val global = readGlobalConfig(prefs)
+        val widgetsObj = JSONObject()
+        for ((key, value) in prefs.asMap()) {
+            if (key.name.startsWith("widget_cfg_") && value is String) {
+                widgetsObj.put(key.name.removePrefix("widget_cfg_"), value)
+            }
+        }
+        return JSONObject().apply {
+            put("globalConfig", JSONObject(encodeConfigJson(global)))
+            put("widgetConfigs", widgetsObj)
+        }
+    }
+
+    suspend fun importBackupJson(root: JSONObject) {
+        val fallback = getConfig()
+        val globalObj = root.optJSONObject("globalConfig")
+        if (globalObj != null) {
+            val restoredGlobal = decodeConfigJson(globalObj.toString(), fallback)
+            saveConfigForWidget(null, restoredGlobal)
+        }
+        val widgetsObj = root.optJSONObject("widgetConfigs")
+        if (widgetsObj != null) {
+            context.dataStore.edit { prefs ->
+                val keys = widgetsObj.keys()
+                while (keys.hasNext()) {
+                    val idStr = keys.next()
+                    val id = idStr.toIntOrNull() ?: continue
+                    val raw = widgetsObj.optString(idStr, "")
+                    if (raw.isNotBlank()) {
+                        prefs[widgetConfigKey(id)] = raw
+                    }
+                }
+            }
+        }
+        com.momentbox.app.widget.ThemeAutoSwitchScheduler.scheduleNextBlocking(context)
     }
 
     suspend fun saveMediaState(state: MediaPlaybackState) {

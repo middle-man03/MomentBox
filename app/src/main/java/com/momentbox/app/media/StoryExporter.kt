@@ -103,6 +103,36 @@ object StoryExporter {
     private const val MOMENTS_DIR = "moments"
     private const val RENDER_DIR = "widget_renders"
 
+    @Volatile
+    private var fontCache: Map<ExportFont, Typeface> = emptyMap()
+
+    fun ensureFontsLoaded(context: Context) {
+        if (fontCache.size == ExportFont.entries.size) return
+        val assets = context.applicationContext.assets
+        fun loadAsset(fileName: String, variation: String?, fallback: Typeface): Typeface {
+            return try {
+                val path = "fonts/$fileName"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && variation != null) {
+                    Typeface.Builder(assets, path)
+                        .setFontVariationSettings(variation)
+                        .build() ?: Typeface.createFromAsset(assets, path)
+                } else {
+                    Typeface.createFromAsset(assets, path)
+                }
+            } catch (_: Throwable) {
+                fallback
+            }
+        }
+        fontCache = mapOf(
+            ExportFont.LITERATURE to loadAsset("literature_regular.ttf", "'wght' 400", Typeface.create(Typeface.SERIF, Typeface.NORMAL)),
+            ExportFont.LITERATURE_ITALIC to loadAsset("literature_italic.ttf", "'wght' 400", Typeface.create(Typeface.SERIF, Typeface.ITALIC)),
+            ExportFont.TYPEWRITER to loadAsset("typewriter_regular.ttf", null, Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)),
+            ExportFont.MODERN_SANS to loadAsset("modern_sans.ttf", "'wght' 500", Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)),
+            ExportFont.EDITORIAL_BOLD to loadAsset("editorial_bold.ttf", "'wght' 700", Typeface.create(Typeface.SERIF, Typeface.BOLD)),
+            ExportFont.HANDWRITING to loadAsset("handwriting.ttf", "'wght' 500", Typeface.create("cursive", Typeface.ITALIC))
+        )
+    }
+
     fun defaultDateString(): String = SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date())
 
     fun copyPhotoForMoment(context: Context, config: WidgetConfig): String {
@@ -597,6 +627,20 @@ object StoryExporter {
     }
 
     private fun resolveTypeface(font: ExportFont, forceNormal: Boolean, forceItalic: Boolean): Typeface {
+        if (forceItalic && (font == ExportFont.LITERATURE || font == ExportFont.LITERATURE_ITALIC)) {
+            fontCache[ExportFont.LITERATURE_ITALIC]?.let { return it }
+        }
+        if (forceNormal && font == ExportFont.LITERATURE_ITALIC) {
+            fontCache[ExportFont.LITERATURE]?.let { return it }
+        }
+        val cached = fontCache[font]
+        if (cached != null) {
+            return when {
+                forceItalic && font != ExportFont.LITERATURE_ITALIC && font != ExportFont.HANDWRITING ->
+                    Typeface.create(cached, Typeface.ITALIC)
+                else -> cached
+            }
+        }
         val base = when (font) {
             ExportFont.LITERATURE -> Typeface.create(Typeface.SERIF, Typeface.NORMAL)
             ExportFont.LITERATURE_ITALIC -> Typeface.create(Typeface.SERIF, Typeface.ITALIC)

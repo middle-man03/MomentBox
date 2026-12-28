@@ -5,7 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import com.momentbox.app.data.AppDatabase
+import com.momentbox.app.hub.ModuleRefreshScheduler
 import com.momentbox.app.media.MediaNotificationListener
+import com.momentbox.app.media.StoryExporter
+import com.momentbox.app.widget.ThemeAutoSwitchScheduler
 
 class MomentBoxApp : Application() {
 
@@ -16,7 +19,10 @@ class MomentBoxApp : Application() {
         super.onCreate()
         database = AppDatabase.getInstance(this)
         createReminderChannel()
+        StoryExporter.ensureFontsLoaded(this)
         MediaNotificationListener.ensureServiceConnected(this)
+        ThemeAutoSwitchScheduler.scheduleNextAsync(this)
+        ModuleRefreshScheduler.scheduleNext(this)
     }
 
     private fun createReminderChannel() {

@@ -1,16 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Subtle HyperOS top gloss -->
     <path
-        android:fillColor="#FFFFFF"
-        android:fillAlpha="0.14"
-        android:pathData="M24,32c0,-4.42 3.58,-8 8,-8h44c4.42,0 8,3.58 8,8v44c0,4.42 -3.58,8 -8,8H32c-4.42,0 -8,-3.58 -8,-8V32z" />
+        android:fillColor="#0FFFFFFF"
+        android:pathData="M0,0 L108,0 L108,44 L0,44 Z" />
+
+    <!-- Landscape Widget Frame Outer Border -->
     <path
-        android:fillColor="#22C55E"
-        android:pathData="M34,64 L46,50 L56,60 L64,52 L74,64 L74,72 C74,73.1 73.1,74 72,74 L36,74 C34.9,74 34,73.1 34,72 Z" />
+        android:fillColor="#909AA8B8"
+        android:pathData="M29,23 L79,23 C84.52,23 89,27.48 89,33 L89,53 C89,58.52 84.52,63 79,63 L29,63 C23.48,63 19,58.52 19,53 L19,33 C19,27.48 23.48,23 29,23 Z" />
+
+    <!-- Landscape Widget Frame Inner Night Sky -->
     <path
-        android:fillColor="#FBBF24"
-        android:pathData="M67,41m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+        android:pathData="M29.4,24.4 L78.6,24.4 C83.57,24.4 87.6,28.43 87.6,33.4 L87.6,52.6 C87.6,57.57 83.57,61.6 78.6,61.6 L29.4,61.6 C24.43,61.6 20.4,57.57 20.4,52.6 L20.4,33.4 C20.4,28.43 24.43,24.4 29.4,24.4 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="54"
+                android:startY="24"
+                android:endX="54"
+                android:endY="62"
+                android:type="linear">
+                <item android:color="#162145" android:offset="0.0" />
+                <item android:color="#273566" android:offset="0.58" />
+                <item android:color="#181B45" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft Night Hill Silhouette inside frame -->
+    <path
+        android:fillColor="#9911152E"
+        android:pathData="M20.4,54.5 Q42,46 61,55 Q74,60.5 87.6,57 L87.6,52.6 C87.6,57.57 83.57,61.6 78.6,61.6 L29.4,61.6 C24.43,61.6 20.4,57.57 20.4,54.5 Z" />
+
+    <!-- Glowing Warm Moon / Sun Halo (upper-left) -->
+    <path
+        android:fillColor="#44FFE6BA"
+        android:pathData="M36,28.2 A7.8,7.8 0 1,0 36,43.8 A7.8,7.8 0 1,0 36,28.2 Z" />
+    <path
+        android:fillColor="#E8DEC0"
+        android:pathData="M36,30.2 A5.8,5.8 0 1,0 36,41.8 A5.8,5.8 0 1,0 36,30.2 Z" />
+    <path
+        android:fillColor="#FFF8EA"
+        android:pathData="M36,32.0 A4.0,4.0 0 1,0 36,40.0 A4.0,4.0 0 1,0 36,32.0 Z" />
+
+    <!-- Secondary Wispy Cloud (upper-right) -->
+    <path
+        android:fillColor="#B8A9B2C2"
+        android:pathData="M62.5,41.5 C62.5,39.2 64.5,37.8 66.8,38.0 C68.0,35.6 71.6,35.0 73.6,37.2 C76.0,36.8 78.0,38.6 77.6,41.5 L62.5,41.5 Z" />
+
+    <!-- Main Fluffy Cloud (center-lower) -->
+    <path
+        android:fillColor="#E6EBF3"
+        android:pathData="M38.2,51.2 C38.2,47.5 41.2,44.8 44.8,45.2 C46.4,41.2 51.8,40.0 55.2,43.2 C59.0,42.5 62.2,45.6 61.8,49.4 C63.6,50.0 64.0,52.2 61.8,53.2 L39.8,53.2 C37.2,53.2 36.6,51.6 38.2,51.2 Z" />
+
+    <!-- Two Sleek Mini Widget Pills below frame (symbolizing Widget App) -->
+    <!-- Left Mini Pill -->
+    <path
+        android:fillColor="#262830"
+        android:strokeColor="#4AFFFFFF"
+        android:strokeWidth="0.65"
+        android:pathData="M38.5,72.5 L51.5,72.5 C53.16,72.5 54.5,73.84 54.5,75.5 L54.5,76.5 C54.5,78.16 53.16,79.5 51.5,79.5 L38.5,79.5 C36.84,79.5 35.5,78.16 35.5,76.5 L35.5,75.5 C35.5,73.84 36.84,72.5 38.5,72.5 Z" />
+    <path
+        android:fillColor="#FFE6BA"
+        android:pathData="M39.2,74.6 A1.4,1.4 0 1,0 39.2,77.4 A1.4,1.4 0 1,0 39.2,74.6 Z" />
+    <path
+        android:fillColor="#D9FFFFFF"
+        android:pathData="M42.3,74.8 L51.2,74.8 C51.5,74.8 51.8,75.05 51.8,75.35 C51.8,75.65 51.5,75.9 51.2,75.9 L42.3,75.9 C42.0,75.9 41.7,75.65 41.7,75.35 C41.7,75.05 42.0,74.8 42.3,74.8 Z" />
+    <path
+        android:fillColor="#73FFFFFF"
+        android:pathData="M42.3,76.7 L48.2,76.7 C48.45,76.7 48.7,76.9 48.7,77.15 C48.7,77.4 48.45,77.6 48.2,77.6 L42.3,77.6 C42.0,77.6 41.7,77.4 41.7,77.15 C41.7,76.9 42.0,76.7 42.3,76.7 Z" />
+
+    <!-- Right Mini Pill -->
+    <path
+        android:fillColor="#262830"
+        android:strokeColor="#4AFFFFFF"
+        android:strokeWidth="0.65"
+        android:pathData="M59.5,72.5 L72.5,72.5 C74.16,72.5 75.5,73.84 75.5,75.5 L75.5,76.5 C75.5,78.16 74.16,79.5 72.5,79.5 L59.5,79.5 C57.84,79.5 56.5,78.16 56.5,76.5 L56.5,75.5 C56.5,73.84 57.84,72.5 59.5,72.5 Z" />
+    <path
+        android:fillColor="#D9FFFFFF"
+        android:pathData="M59.5,74.8 L67.6,74.8 C67.9,74.8 68.2,75.05 68.2,75.35 C68.2,75.65 67.9,75.9 67.6,75.9 L59.5,75.9 C59.2,75.9 58.9,75.65 58.9,75.35 C58.9,75.05 59.2,74.8 59.5,74.8 Z" />
+    <path
+        android:fillColor="#73FFFFFF"
+        android:pathData="M59.5,76.7 L71.2,76.7 C71.45,76.7 71.7,76.9 71.7,77.15 C71.7,77.4 71.45,77.6 71.2,77.6 L59.5,77.6 C59.2,77.6 58.9,77.4 58.9,77.15 C58.9,76.9 59.2,76.7 59.5,76.7 Z" />
+    <path
+        android:fillColor="#F2BA8F"
+        android:pathData="M71.5,74.2 A1.1,1.1 0 1,0 71.5,76.4 A1.1,1.1 0 1,0 71.5,74.2 Z" />
+
 </vector>

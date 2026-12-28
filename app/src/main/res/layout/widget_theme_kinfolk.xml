@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bespoke Layout: KINFOLK MAGAZINE / KINFOLK CREAM (08 & 18)
+     Centered double-rule magazine masthead + spacious serif quote + frameless photo + hairline footer -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_outer_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:id="@+id/widget_card_container"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@drawable/th_kinfolk_card"
+        android:orientation="vertical"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="12dp">
+
+        <!-- Centered Magazine Double-Rule Masthead -->
+        <TextView
+            android:id="@+id/widget_masthead_tag"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="serif"
+            android:gravity="center_horizontal"
+            android:letterSpacing="0.24"
+            android:maxLines="1"
+            android:text="H A Y S · ISSUE 01"
+            android:textColor="#E7D8C5"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <FrameLayout
+            android:id="@+id/widget_masthead_divider"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="4dp"
+            android:background="#3A342F" />
+
+        <FrameLayout
+            android:id="@+id/widget_caption_divider"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="2dp"
+            android:layout_marginBottom="6dp"
+            android:background="#3A342F" />
+
+        <!-- Airy Serif Quote Above Photo -->
+        <TextView
+            android:id="@+id/widget_quote_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="serif"
+            android:gravity="center_horizontal"
+            android:maxLines="2"
+            android:paddingBottom="7dp"
+            android:text="“Lari sebentar, pulang waras”"
+            android:textColor="#F5F0E8"
+            android:textSize="13.5sp" />
+
+        <!-- Clean Sharp-Corner Editorial Photo -->
+        <FrameLayout
+            android:id="@+id/widget_photo_container"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <ImageView
+                android:id="@+id/widget_bg_image"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="Foto Kinfolk"
+                android:scaleType="centerCrop" />
+
+            <TextView
+                android:id="@+id/widget_photo_counter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/widget_btn_prev_photo"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center_vertical|start"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_photo_nav_btn"
+                android:padding="4dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_chevron_left"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/widget_btn_next_photo"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center_vertical|end"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_photo_nav_btn"
+                android:padding="4dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_chevron_right"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/widget_photo_dots"
+                android:layout_width="wrap_content"
+                android:layout_height="6dp"
+                android:layout_gravity="bottom|center_horizontal"
+                android:layout_marginBottom="4dp"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <!-- Minimal Editorial Footer -->
+        <LinearLayout
+            android:id="@+id/widget_secondary_pod"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingTop="7dp">
+
+            <TextView
+                android:id="@+id/widget_lyric_text"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="serif"
+                android:gravity="center_horizontal"
+                android:maxLines="2"
+                android:textColor="#FAF6EE"
+                android:textSize="10.5sp"
+                android:textStyle="italic" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingTop="5dp">
+
+                <LinearLayout
+                    android:id="@+id/widget_spotify_open_area"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/widget_spotify_dot"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:paddingEnd="5dp"
+                        android:text="·"
+                        android:textColor="#E7D8C5"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/widget_track_label"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:fontFamily="serif"
+                        android:maxLines="1"
+                        android:textColor="#A89F94"
+                        android:textSize="9.5sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/widget_btn_drawer_pill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/th_kinfolk_pill"
+                    android:maxLines="1"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="2dp"
+                    android:textSize="8sp" />
+
+                <ImageButton
+                    android:id="@+id/widget_btn_prev"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_marginEnd="3dp"
+                    android:background="@drawable/th_kinfolk_sec"
+                    android:padding="4dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_skip_prev" />
+
+                <ImageButton
+                    android:id="@+id/widget_btn_play"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_marginEnd="3dp"
+                    android:background="@drawable/th_kinfolk_pri"
+                    android:padding="4dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_play" />
+
+                <ImageButton
+                    android:id="@+id/widget_btn_next"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:background="@drawable/th_kinfolk_sec"
+                    android:padding="4dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_skip_next" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <include layout="@layout/widget_part_inline_drawer" />
+    </LinearLayout>
+
+    <include layout="@layout/widget_part_bottom_drawer" />
+</LinearLayout>

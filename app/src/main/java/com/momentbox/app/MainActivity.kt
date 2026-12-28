@@ -48,17 +48,22 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -109,12 +114,18 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.momentbox.app.data.CountdownEntity
 import com.momentbox.app.data.DrawerTab
 import com.momentbox.app.data.DynamicColorMode
 import com.momentbox.app.data.EditorialPalette
+import com.momentbox.app.data.ExpenseEntity
+import com.momentbox.app.data.HaysHubPreferences
+import com.momentbox.app.data.HaysHubState
 import com.momentbox.app.data.MediaPlaybackState
+import com.momentbox.app.data.ModuleToggles
 import com.momentbox.app.data.MomentEntity
 import com.momentbox.app.data.NoteEntity
+import com.momentbox.app.data.OfflineBackupManager
 import com.momentbox.app.data.QuoteAlign
 import com.momentbox.app.data.ReminderEntity
 import com.momentbox.app.data.ThemeArchetype
@@ -133,6 +144,10 @@ import com.momentbox.app.media.PhotoProcessor
 import com.momentbox.app.media.StoryExporter
 import com.momentbox.app.media.TrackLyrics
 import com.momentbox.app.reminder.ReminderScheduler
+import com.momentbox.app.ui.HaysDynamicAppTheme
+import com.momentbox.app.ui.HaysHomeScreen
+import com.momentbox.app.ui.HaysModulesSettingsScreen
+import com.momentbox.app.ui.HaysProductiveScreen
 import com.momentbox.app.widget.MomentBoxWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -238,6 +253,7 @@ private fun MomentBoxRoot(
     val context = LocalContext.current
     val app = context.applicationContext as MomentBoxApp
     val prefs = remember { WidgetPreferences(context) }
+    val hubPrefs = remember { HaysHubPreferences(context) }
 
     var activeWidgetIds by remember {
         mutableStateOf(MomentBoxWidgetProvider.getActiveWidgetIds(context))
@@ -249,7 +265,7 @@ private fun MomentBoxRoot(
     }
 
     LaunchedEffect(externalNavTrigger) {
-        selectedTab = externalTab
+        selectedTab = externalTab.coerceIn(0, 4)
         selectedSubTab = externalSubTab
         val freshIds = MomentBoxWidgetProvider.getActiveWidgetIds(context)
         activeWidgetIds = freshIds
@@ -269,6 +285,12 @@ private fun MomentBoxRoot(
     }
     val allWidgetConfigs by allWidgetConfigsFlow.collectAsState(initial = emptyMap())
 
+    val hubState by hubPrefs.hubFlow.collectAsState(initial = HaysHubState())
+    val widgetModulesFlow = remember(selectedWidgetId) {
+        hubPrefs.modulesFlowForWidget(selectedWidgetId)
+    }
+    val widgetModules by widgetModulesFlow.collectAsState(initial = ModuleToggles())
+
     val mediaFlowState by prefs.mediaFlow.collectAsState(initial = MediaPlaybackState())
     var liveMediaOverride by remember { mutableStateOf<MediaPlaybackState?>(null) }
     val mediaState = liveMediaOverride ?: mediaFlowState
@@ -276,6 +298,8 @@ private fun MomentBoxRoot(
     val reminders by app.database.reminderDao().observeAll().collectAsState(initial = emptyList())
     val notes by app.database.noteDao().observeAll().collectAsState(initial = emptyList())
     val moments by app.database.momentDao().observeAll().collectAsState(initial = emptyList())
+    val countdowns by app.database.countdownDao().observeAll().collectAsState(initial = emptyList())
+    val expenses by app.database.expenseDao().observeAll().collectAsState(initial = emptyList())
     var exportSession by remember { mutableStateOf<ExportSession?>(null) }
 
     LaunchedEffect(loadedConfig != null, selectedWidgetId) {
@@ -301,231 +325,323 @@ private fun MomentBoxRoot(
         liveMediaOverride = null
     }
 
-    val activeExport = exportSession
-    if (activeExport != null) {
-        ExportStudioScreen(
-            initialSession = activeExport,
-            onClose = { exportSession = null }
-        )
-        return
-    }
+    val resolvedPalette = loadedConfig?.effectivePalette() ?: EditorialPalette.LEICA
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Tune, contentDescription = "Studio") },
-                    label = { Text("Studio") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "Momen") },
-                    label = { Text("Momen") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.EditNote, contentDescription = "Tugas & Catatan") },
-                    label = { Text("Tugas") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.MusicNote, contentDescription = "Spotify & Lirik") },
-                    label = { Text("Spotify") }
-                )
-            }
+    HaysDynamicAppTheme(
+        activePalette = resolvedPalette,
+        accent = hubState.accent,
+        amoledBlack = hubState.amoledBlack
+    ) {
+        val activeExport = exportSession
+        if (activeExport != null) {
+            ExportStudioScreen(
+                initialSession = activeExport,
+                onClose = { exportSession = null }
+            )
+            return@HaysDynamicAppTheme
         }
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            val readyConfig = loadedConfig
-            if (readyConfig != null) {
-                when (selectedTab) {
-                    0 -> WidgetStudioScreen(
-                        savedConfig = readyConfig,
-                        selectedWidgetId = selectedWidgetId,
-                        activeWidgetIds = activeWidgetIds,
-                        allWidgetConfigs = allWidgetConfigs,
-                        onSelectWidget = { newId ->
-                            selectedWidgetId = newId
-                        },
-                        onRefreshWidgets = {
-                            val fresh = MomentBoxWidgetProvider.getActiveWidgetIds(context)
-                            activeWidgetIds = fresh
-                            if (selectedWidgetId == null || selectedWidgetId !in fresh) {
-                                selectedWidgetId = fresh.firstOrNull()
-                            }
-                            MomentBoxWidgetProvider.requestDirectUpdate(context)
-                        },
-                        prefs = prefs,
-                        reminders = reminders,
-                        notes = notes,
-                        mediaState = mediaState,
-                        onSave = { config ->
-                            prefs.saveConfigForWidget(selectedWidgetId, config)
-                            MomentBoxWidgetProvider.requestDirectUpdate(context)
-                        },
-                        onSaveMoment = { cfg, lyricLine, noteText ->
-                            val copiedPhoto = withContext(Dispatchers.IO) {
-                                StoryExporter.copyPhotoForMoment(context, cfg)
-                            }
-                            app.database.momentDao().insert(
-                                MomentEntity(
-                                    createdAtMillis = System.currentTimeMillis(),
-                                    photoFileName = copiedPhoto,
-                                    songTitle = mediaState.title,
-                                    songArtist = mediaState.artist,
-                                    lyricSnippet = lyricLine,
-                                    quoteText = cfg.quote,
-                                    noteText = noteText,
-                                    paletteId = cfg.effectivePalette().id
+
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = { Icon(Icons.Default.Home, contentDescription = "Beranda") },
+                        label = { Text("Beranda", fontSize = 11.sp, maxLines = 1) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = { Icon(Icons.Default.Tune, contentDescription = "Widget") },
+                        label = { Text("Widget", fontSize = 11.sp, maxLines = 1) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "Momen") },
+                        label = { Text("Momen", fontSize = 11.sp, maxLines = 1) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
+                        icon = { Icon(Icons.Default.Timer, contentDescription = "Produktif") },
+                        label = { Text("Produktif", fontSize = 11.sp, maxLines = 1) }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 4,
+                        onClick = { selectedTab = 4 },
+                        icon = { Icon(Icons.Default.Settings, contentDescription = "Modul") },
+                        label = { Text("Modul", fontSize = 11.sp, maxLines = 1) }
+                    )
+                }
+            }
+        ) { padding ->
+            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                val readyConfig = loadedConfig
+                if (readyConfig != null) {
+                    when (selectedTab) {
+                        0 -> HaysHomeScreen(
+                            widgetConfig = readyConfig,
+                            selectedWidgetId = selectedWidgetId,
+                            hubState = hubState,
+                            modules = widgetModules,
+                            mediaState = mediaState,
+                            countdowns = countdowns,
+                            expenses = expenses,
+                            hubPrefs = hubPrefs,
+                            onChangeTheme = { newPalette ->
+                                prefs.saveConfigForWidget(selectedWidgetId, readyConfig.copy(palette = newPalette))
+                                MomentBoxWidgetProvider.requestDirectUpdate(context)
+                            },
+                            onAddExpense = { title, cat, amount ->
+                                app.database.expenseDao().insert(
+                                    ExpenseEntity(title = title, category = cat, amount = amount)
                                 )
-                            )
-                        },
-                        onOpenExportStudio = { session ->
-                            exportSession = session
-                        },
-                        onToggleTaskFromPreview = { item ->
-                            val updated = item.copy(isDone = !item.isDone)
-                            app.database.reminderDao().update(updated)
-                            if (updated.isDone) {
-                                ReminderScheduler.cancel(context, updated.id)
-                            } else {
-                                ReminderScheduler.schedule(
-                                    context,
-                                    updated.copy(
-                                        triggerAtMillis = ReminderScheduler.computeNextTriggerMillis(
-                                            updated.hour,
-                                            updated.minute
+                                MomentBoxWidgetProvider.requestDirectUpdate(context)
+                            },
+                            onAddCountdown = { title, targetMillis ->
+                                app.database.countdownDao().insert(
+                                    CountdownEntity(title = title, targetDateMillis = targetMillis)
+                                )
+                                MomentBoxWidgetProvider.requestDirectUpdate(context)
+                            },
+                            onOpenExport = {
+                                val activeFile = readyConfig.photoFiles.getOrNull(
+                                    readyConfig.activePhotoIndex.coerceIn(0, (readyConfig.photoFiles.size - 1).coerceAtLeast(0))
+                                )?.let { File(context.filesDir, it) }
+                                exportSession = ExportSession(
+                                    initialPhotoFile = activeFile,
+                                    initialStyle = ExportStyleConfig(
+                                        quote = readyConfig.quote,
+                                        songTitle = mediaState.title,
+                                        songArtist = mediaState.artist,
+                                        showSong = mediaState.isActive
+                                    )
+                                )
+                            },
+                            onOpenTab = { targetTab -> selectedTab = targetTab.coerceIn(0, 4) }
+                        )
+                        1 -> WidgetStudioScreen(
+                            savedConfig = readyConfig,
+                            selectedWidgetId = selectedWidgetId,
+                            activeWidgetIds = activeWidgetIds,
+                            allWidgetConfigs = allWidgetConfigs,
+                            onSelectWidget = { newId ->
+                                selectedWidgetId = newId
+                            },
+                            onRefreshWidgets = {
+                                val fresh = MomentBoxWidgetProvider.getActiveWidgetIds(context)
+                                activeWidgetIds = fresh
+                                if (selectedWidgetId == null || selectedWidgetId !in fresh) {
+                                    selectedWidgetId = fresh.firstOrNull()
+                                }
+                                MomentBoxWidgetProvider.requestDirectUpdate(context)
+                            },
+                            prefs = prefs,
+                            reminders = reminders,
+                            notes = notes,
+                            mediaState = mediaState,
+                            onSave = { config ->
+                                prefs.saveConfigForWidget(selectedWidgetId, config)
+                                MomentBoxWidgetProvider.requestDirectUpdate(context)
+                            },
+                            onSaveMoment = { cfg, lyricLine, noteText ->
+                                val copiedPhoto = withContext(Dispatchers.IO) {
+                                    StoryExporter.copyPhotoForMoment(context, cfg)
+                                }
+                                app.database.momentDao().insert(
+                                    MomentEntity(
+                                        createdAtMillis = System.currentTimeMillis(),
+                                        photoFileName = copiedPhoto,
+                                        songTitle = mediaState.title,
+                                        songArtist = mediaState.artist,
+                                        lyricSnippet = lyricLine,
+                                        quoteText = cfg.quote,
+                                        noteText = noteText,
+                                        paletteId = cfg.effectivePalette().id
+                                    )
+                                )
+                            },
+                            onOpenExportStudio = { session ->
+                                exportSession = session
+                            },
+                            onToggleTaskFromPreview = { item ->
+                                val updated = item.copy(isDone = !item.isDone)
+                                app.database.reminderDao().update(updated)
+                                if (updated.isDone) {
+                                    ReminderScheduler.cancel(context, updated.id)
+                                } else {
+                                    ReminderScheduler.schedule(
+                                        context,
+                                        updated.copy(
+                                            triggerAtMillis = ReminderScheduler.computeNextTriggerMillis(
+                                                updated.hour,
+                                                updated.minute
+                                            )
                                         )
                                     )
-                                )
+                                }
+                                MomentBoxWidgetProvider.requestDirectUpdate(context)
+                            },
+                            onOpenTasksAndNotes = { targetSub ->
+                                selectedSubTab = targetSub
+                                selectedTab = 3
                             }
-                            MomentBoxWidgetProvider.requestDirectUpdate(context)
-                        },
-                        onOpenTasksAndNotes = { targetSub ->
-                            selectedSubTab = targetSub
-                            selectedTab = 1
-                        }
-                    )
-                    1 -> TasksAndNotesScreen(
-                        initialSubTab = selectedSubTab,
-                        onSubTabChanged = { selectedSubTab = it },
-                        reminders = reminders,
-                        notes = notes,
-                        onAddReminder = { title, hour, minute ->
-                            val trigger = ReminderScheduler.computeNextTriggerMillis(hour, minute)
-                            val entity = ReminderEntity(
-                                title = title,
-                                triggerAtMillis = trigger,
-                                hour = hour,
-                                minute = minute
-                            )
-                            val id = app.database.reminderDao().insert(entity)
-                            ReminderScheduler.schedule(context, entity.copy(id = id))
-                            prefs.setDrawerTab(DrawerTab.TASKS)
-                            MomentBoxWidgetProvider.requestDirectUpdate(context)
-                        },
-                        onToggleReminder = { item ->
-                            val updated = item.copy(isDone = !item.isDone)
-                            app.database.reminderDao().update(updated)
-                            if (updated.isDone) {
-                                ReminderScheduler.cancel(context, updated.id)
-                            } else {
-                                ReminderScheduler.schedule(
-                                    context,
-                                    updated.copy(
-                                        triggerAtMillis = ReminderScheduler.computeNextTriggerMillis(
-                                            updated.hour,
-                                            updated.minute
+                        )
+                        2 -> MomentsTimelineScreen(
+                            moments = moments,
+                            currentConfig = readyConfig,
+                            mediaState = mediaState,
+                            onSaveMoment = { lyricLine, noteText ->
+                                val copiedPhoto = withContext(Dispatchers.IO) {
+                                    StoryExporter.copyPhotoForMoment(context, readyConfig)
+                                }
+                                app.database.momentDao().insert(
+                                    MomentEntity(
+                                        createdAtMillis = System.currentTimeMillis(),
+                                        photoFileName = copiedPhoto,
+                                        songTitle = mediaState.title,
+                                        songArtist = mediaState.artist,
+                                        lyricSnippet = lyricLine,
+                                        quoteText = readyConfig.quote,
+                                        noteText = noteText,
+                                        paletteId = readyConfig.effectivePalette().id
+                                    )
+                                )
+                            },
+                            onDeleteMoment = { moment ->
+                                withContext(Dispatchers.IO) {
+                                    StoryExporter.deleteMomentPhoto(context, moment.photoFileName)
+                                }
+                                app.database.momentDao().deleteById(moment.id)
+                            },
+                            onOpenExportStudio = { session ->
+                                exportSession = session
+                            }
+                        )
+                        3 -> HaysProductiveScreen(
+                            hubState = hubState,
+                            countdowns = countdowns,
+                            expenses = expenses,
+                            hubPrefs = hubPrefs,
+                            initialSubTab = if (externalNavTrigger > 0 && externalTab == 3) 2 else 0,
+                            onAddExpense = { title, cat, amount ->
+                                app.database.expenseDao().insert(
+                                    ExpenseEntity(title = title, category = cat, amount = amount)
+                                )
+                                MomentBoxWidgetProvider.requestDirectUpdate(context)
+                            },
+                            onDeleteExpense = { id ->
+                                app.database.expenseDao().deleteById(id)
+                                MomentBoxWidgetProvider.requestDirectUpdate(context)
+                            },
+                            onAddCountdown = { title, targetMillis ->
+                                app.database.countdownDao().insert(
+                                    CountdownEntity(title = title, targetDateMillis = targetMillis)
+                                )
+                                MomentBoxWidgetProvider.requestDirectUpdate(context)
+                            },
+                            onDeleteCountdown = { id ->
+                                app.database.countdownDao().deleteById(id)
+                                MomentBoxWidgetProvider.requestDirectUpdate(context)
+                            },
+                            tasksContent = {
+                                TasksAndNotesScreen(
+                                    initialSubTab = selectedSubTab,
+                                    onSubTabChanged = { selectedSubTab = it },
+                                    reminders = reminders,
+                                    notes = notes,
+                                    onAddReminder = { title, hour, minute ->
+                                        val trigger = ReminderScheduler.computeNextTriggerMillis(hour, minute)
+                                        val entity = ReminderEntity(
+                                            title = title,
+                                            triggerAtMillis = trigger,
+                                            hour = hour,
+                                            minute = minute
                                         )
-                                    )
+                                        val id = app.database.reminderDao().insert(entity)
+                                        ReminderScheduler.schedule(context, entity.copy(id = id))
+                                        prefs.setDrawerTab(DrawerTab.TASKS)
+                                        MomentBoxWidgetProvider.requestDirectUpdate(context)
+                                    },
+                                    onToggleReminder = { item ->
+                                        val updated = item.copy(isDone = !item.isDone)
+                                        app.database.reminderDao().update(updated)
+                                        if (updated.isDone) {
+                                            ReminderScheduler.cancel(context, updated.id)
+                                        } else {
+                                            ReminderScheduler.schedule(
+                                                context,
+                                                updated.copy(
+                                                    triggerAtMillis = ReminderScheduler.computeNextTriggerMillis(
+                                                        updated.hour,
+                                                        updated.minute
+                                                    )
+                                                )
+                                            )
+                                        }
+                                        MomentBoxWidgetProvider.requestDirectUpdate(context)
+                                    },
+                                    onDeleteReminder = { item ->
+                                        ReminderScheduler.cancel(context, item.id)
+                                        app.database.reminderDao().delete(item)
+                                        MomentBoxWidgetProvider.requestDirectUpdate(context)
+                                    },
+                                    onSaveNote = { existingId, title, body, isPinned ->
+                                        val now = System.currentTimeMillis()
+                                        if (existingId != null && existingId > 0L) {
+                                            app.database.noteDao().update(
+                                                NoteEntity(
+                                                    id = existingId,
+                                                    title = title,
+                                                    body = body,
+                                                    isPinned = isPinned,
+                                                    updatedAtMillis = now
+                                                )
+                                            )
+                                        } else {
+                                            app.database.noteDao().insert(
+                                                NoteEntity(
+                                                    title = title,
+                                                    body = body,
+                                                    isPinned = isPinned,
+                                                    updatedAtMillis = now
+                                                )
+                                            )
+                                        }
+                                        if (isPinned) {
+                                            prefs.setDrawerTab(DrawerTab.NOTES)
+                                        }
+                                        MomentBoxWidgetProvider.requestDirectUpdate(context)
+                                    },
+                                    onTogglePinNote = { note ->
+                                        app.database.noteDao().update(
+                                            note.copy(
+                                                isPinned = !note.isPinned,
+                                                updatedAtMillis = System.currentTimeMillis()
+                                            )
+                                        )
+                                        MomentBoxWidgetProvider.requestDirectUpdate(context)
+                                    },
+                                    onDeleteNote = { note ->
+                                        app.database.noteDao().delete(note)
+                                        MomentBoxWidgetProvider.requestDirectUpdate(context)
+                                    }
                                 )
+                            },
+                            spotifyContent = {
+                                SpotifyHyperOsScreen(mediaState = mediaState)
                             }
-                            MomentBoxWidgetProvider.requestDirectUpdate(context)
-                        },
-                        onDeleteReminder = { item ->
-                            ReminderScheduler.cancel(context, item.id)
-                            app.database.reminderDao().delete(item)
-                            MomentBoxWidgetProvider.requestDirectUpdate(context)
-                        },
-                        onSaveNote = { existingId, title, body, isPinned ->
-                            val now = System.currentTimeMillis()
-                            if (existingId != null && existingId > 0L) {
-                                app.database.noteDao().update(
-                                    NoteEntity(
-                                        id = existingId,
-                                        title = title,
-                                        body = body,
-                                        isPinned = isPinned,
-                                        updatedAtMillis = now
-                                    )
-                                )
-                            } else {
-                                app.database.noteDao().insert(
-                                    NoteEntity(
-                                        title = title,
-                                        body = body,
-                                        isPinned = isPinned,
-                                        updatedAtMillis = now
-                                    )
-                                )
-                            }
-                            if (isPinned) {
-                                prefs.setDrawerTab(DrawerTab.NOTES)
-                            }
-                            MomentBoxWidgetProvider.requestDirectUpdate(context)
-                        },
-                        onTogglePinNote = { note ->
-                            app.database.noteDao().update(
-                                note.copy(
-                                    isPinned = !note.isPinned,
-                                    updatedAtMillis = System.currentTimeMillis()
-                                )
-                            )
-                            MomentBoxWidgetProvider.requestDirectUpdate(context)
-                        },
-                        onDeleteNote = { note ->
-                            app.database.noteDao().delete(note)
-                            MomentBoxWidgetProvider.requestDirectUpdate(context)
-                        }
-                    )
-                    2 -> SpotifyHyperOsScreen(mediaState = mediaState)
-                    3 -> MomentsTimelineScreen(
-                        moments = moments,
-                        currentConfig = readyConfig,
-                        mediaState = mediaState,
-                        onSaveMoment = { lyricLine, noteText ->
-                            val copiedPhoto = withContext(Dispatchers.IO) {
-                                StoryExporter.copyPhotoForMoment(context, readyConfig)
-                            }
-                            app.database.momentDao().insert(
-                                MomentEntity(
-                                    createdAtMillis = System.currentTimeMillis(),
-                                    photoFileName = copiedPhoto,
-                                    songTitle = mediaState.title,
-                                    songArtist = mediaState.artist,
-                                    lyricSnippet = lyricLine,
-                                    quoteText = readyConfig.quote,
-                                    noteText = noteText,
-                                    paletteId = readyConfig.effectivePalette().id
-                                )
-                            )
-                        },
-                        onDeleteMoment = { moment ->
-                            withContext(Dispatchers.IO) {
-                                StoryExporter.deleteMomentPhoto(context, moment.photoFileName)
-                            }
-                            app.database.momentDao().deleteById(moment.id)
-                        },
-                        onOpenExportStudio = { session ->
-                            exportSession = session
-                        }
-                    )
+                        )
+                        4 -> HaysModulesSettingsScreen(
+                            selectedWidgetId = selectedWidgetId,
+                            hubState = hubState,
+                            modules = widgetModules,
+                            hubPrefs = hubPrefs
+                        )
+                    }
                 }
             }
         }
@@ -3152,6 +3268,99 @@ private fun MomentsTimelineScreen(
                 }
             }
         }
+
+        // Offline 1-File Backup & Restore Card
+        var isBackupBusy by remember { mutableStateOf(false) }
+        var backupStatusMsg by remember { mutableStateOf<String?>(null) }
+
+        val backupLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("application/zip")
+        ) { uri: Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    isBackupBusy = true
+                    backupStatusMsg = "Menyimpan backup..."
+                    val res = OfflineBackupManager.exportToUri(context, uri)
+                    isBackupBusy = false
+                    res.onSuccess { s ->
+                        val msg = "Backup sukses: ${s.momentsCount} momen, ${s.notesCount} catatan, ${s.remindersCount} tugas, ${s.photosCount} foto"
+                        backupStatusMsg = msg
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }.onFailure { err ->
+                        val msg = "Backup gagal: ${err.message ?: "error"}"
+                        backupStatusMsg = msg
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        val restoreLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument()
+        ) { uri: Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    isBackupBusy = true
+                    backupStatusMsg = "Memulihkan backup..."
+                    val res = OfflineBackupManager.importFromUri(context, uri)
+                    isBackupBusy = false
+                    res.onSuccess { s ->
+                        val msg = "Restore sukses: +${s.momentsCount} momen, +${s.notesCount} catatan, +${s.remindersCount} tugas, ${s.photosCount} foto"
+                        backupStatusMsg = msg
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }.onFailure { err ->
+                        val msg = "Restore gagal: ${err.message ?: "file tidak valid"}"
+                        backupStatusMsg = msg
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Backup & Restore Offline (1 File)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Simpan semua Momen, Catatan, Tugas, setting widget, dan foto ke 1 file .zip di HP — aman buat pindah HP atau install ulang.",
+                    fontSize = 11.5.sp,
+                    color = Color(0xFF94A3B8)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { backupLauncher.launch(OfflineBackupManager.suggestedFileName()) },
+                        enabled = !isBackupBusy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Backup (.zip)", fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { restoreLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        enabled = !isBackupBusy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Restore (.zip)", fontSize = 12.sp)
+                    }
+                }
+                if (isBackupBusy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                backupStatusMsg?.let { msg ->
+                    Text(msg, fontSize = 11.5.sp, color = Color(0xFFE5C787))
+                }
+            }
+        }
     }
 }
 
@@ -3172,8 +3381,15 @@ private fun ExportStudioScreen(
     var previewPhotoBmp by remember { mutableStateOf<Bitmap?>(null) }
     var isExporting by remember { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            StoryExporter.ensureFontsLoaded(context)
+        }
+    }
+
     LaunchedEffect(initialSession.initialPhotoFile?.absolutePath, customPhotoUri) {
         val loaded = withContext(Dispatchers.IO) {
+            StoryExporter.ensureFontsLoaded(context)
             val uri = customPhotoUri
             if (uri != null) {
                 StoryExporter.decodePhotoFromUri(context, uri, maxDim = 1440)
